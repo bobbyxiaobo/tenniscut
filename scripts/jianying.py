@@ -6,6 +6,7 @@ import argparse
 import importlib
 import json
 import os
+import platform
 import sys
 from pathlib import Path
 import tempfile
@@ -14,6 +15,7 @@ import uuid
 import tenniscut as core
 from session import resolve_threshold
 import jianying_paths
+import jianying_macos
 
 def check_timeline(content, plan):
     video_tracks = [t for t in content['tracks'] if t['type'] == 'video']
@@ -27,17 +29,32 @@ def check_timeline(content, plan):
         core.require(source == {'start': round(entry['source_start'] * 1e6), 'duration': b - a}, 'Draft source trim mismatch')
     core.require(content['duration'] == round(plan['duration'] * 1e6), 'Draft duration mismatch')
 
-def install_existing(folder, draft_root=None):
+def resolve_target(value=None):
+    target = value or ('macos' if platform.system() == 'Darwin' else 'windows')
+    core.require(target != 'macos' or platform.system() == 'Darwin',
+                 'Prepare a macOS Jianying draft from macOS')
+    return target
+
+
+def check_name(name):
+    core.require(bool(name) and name not in ('.', '..') and not any(x in name for x in '/\\\x00'),
+                 'Draft name must be a single folder name')
+
+
+def install_existing(folder, draft_root=None, name=None, target=None):
     folder = Path(folder).expanduser().resolve()
     files = ('draft_content.json', 'draft_meta_info.json', 'tenniscut-manifest.json')
     for filename in files:
         path = folder / filename
         core.require(path.is_file() and not path.is_symlink(), 'Missing original TennisCut draft file: ' + filename)
     content, meta, plan = (core.load(folder / filename) for filename in files)
-    name = plan['draft_name']
-    core.require(plan['output_kind'] == 'jianying_draft' and name == meta['draft_name']
-                 and name == folder.name and meta.get('draft_id') and plan['rallies'],
+    original_name = plan['draft_name']
+    core.require(plan['output_kind'] == 'jianying_draft' and original_name == meta['draft_name']
+                 and original_name == folder.name and meta.get('draft_id') and plan['rallies'],
                  'Expected a named TennisCut draft and its original manifest')
+    target = resolve_target(target)
+    name = name or original_name
+    check_name(name)
     check_timeline(content, plan)
     materials = {v['id']: Path(v['path']) for v in content['materials']['videos']}
     for track in content['tracks']:
@@ -51,6 +68,8 @@ def install_existing(folder, draft_root=None):
     result = {'draft_folder': str(final), 'rallies': len(plan['rallies']), 'duration': plan['duration'],
               'draft_root_verified': True, 'delivery_status': 'placed_in_verified_root', 'app_open_verified': False}
     if os.path.lexists(final):
+        if target == 'macos':
+            core.require(False, 'Draft name already in use; use --name to recover into a new Mac draft')
         core.require(not final.is_symlink() and final.is_dir() and all((final / f).is_file() for f in files),
                      'Draft name already in use; existing files preserved')
         placed = core.load(final / files[1])
@@ -58,12 +77,20 @@ def install_existing(folder, draft_root=None):
                      and core.load(final / files[0]) == content and core.load(final / files[2])['rallies'] == plan['rallies'],
                      'Draft already exists with different content; existing edits preserved')
         return dict(result, already_installed=True)
-    meta.update(draft_fold_path=str(final), draft_root_path=str(destination))
-    plan.update(draft_root_verified=True, delivery_status='placed_in_verified_root', app_open_verified=False)
+    meta.update(draft_name=name, draft_fold_path=str(final), draft_root_path=str(destination))
+    plan.update(draft_name=name, target_platform=target, draft_root_verified=True,
+                delivery_status='placed_in_verified_root', app_open_verified=False)
     with tempfile.TemporaryDirectory(prefix='.tenniscut-install-', dir=destination) as tmp:
         stage = Path(tmp) / name
-        for filename, obj in zip(files, (content, meta, plan)):
-            core.save(stage / filename, obj)
+        stage.mkdir()
+        if target == 'macos':
+            jianying_macos.write_draft(stage, final, content, meta)
+        else:
+            if name != original_name:
+                meta['draft_id'] = str(uuid.uuid4()).upper()
+            core.save(stage / files[0], content)
+            core.save(stage / files[1], meta)
+        core.save(stage / files[2], plan)
         core.require(not os.path.lexists(final), 'Draft name already in use')
         os.rename(stage, final)
     return dict(result, already_installed=False)
@@ -75,7 +102,8 @@ def generate(args):
     plan = core.make_plan(root, project, rallies, threshold, args.fps, args.allow_pending)
     core.require(plan['rallies'], 'No eligible rallies')
     width, height = core.resolve_resolution(args.resolution, project, plan['rallies'])
-    core.require(bool(args.name) and args.name not in ('.', '..') and not any(x in args.name for x in '/\\\x00'), 'Draft name must be a single folder name')
+    check_name(args.name)
+    target = resolve_target(getattr(args, 'target_platform', None))
     if args.draft_root:
         destination = Path(args.draft_root).expanduser().resolve()
         directory_check = jianying_paths.inspect_root(destination)
@@ -118,12 +146,15 @@ def generate(args):
         meta.update(draft_id=str(uuid.uuid4()).upper(), draft_name=args.name,
                     draft_fold_path=str(final), draft_root_path=str(destination),
                     tm_duration=round(plan['duration'] * 1e6), tm_draft_create=stamp, tm_draft_modified=stamp)
-        core.save(meta_path, meta)
+        if target == 'macos':
+            jianying_macos.write_draft(stage, final, content, meta)
+        else:
+            core.save(meta_path, meta)
         plan.update(output_kind='jianying_draft', resolution=[width, height],
-                    draft_name=args.name, app_open_verified=False,
+                    draft_name=args.name, target_platform=target, app_open_verified=False,
                     draft_root_verified=directory_check['directory_verified'],
                     delivery_status='placed_in_verified_root' if directory_check['directory_verified'] else 'files_generated',
-                    notes=['Uses original source media and embedded audio.',
+                    notes=['Uses original source media and embedded audio. Mac drafts bundle source files.',
                            'Generated draft is not automatically installed or guaranteed accepted by every Jianying version.',
                            'HDR appearance and final export settings must be verified in Jianying.'])
         core.save(stage / 'tenniscut-manifest.json', plan)
@@ -140,6 +171,7 @@ def main():
     parser.add_argument('project', nargs='?');parser.add_argument('--threshold', type=int)
     parser.add_argument('--fps', type=int, default=30);parser.add_argument('--resolution', default='source', help='source (default) or an explicit WIDTHxHEIGHT')
     parser.add_argument('--draft-root');parser.add_argument('--name')
+    parser.add_argument('--target-platform', choices=['macos', 'windows'], help='Default: macOS on a Mac, Windows on other hosts')
     parser.add_argument('--discover', action='store_true', help='Inspect saved/standard roots without generating a draft')
     parser.add_argument('--install-existing', metavar='FOLDER', help='Install an unpacked original TennisCut draft without repeating analysis')
     parser.add_argument('--check-write', action='store_true', help='Test creation of a draft folder and a file inside it')
@@ -148,7 +180,7 @@ def main():
     args = parser.parse_args()
     try:
         if args.install_existing:
-            result = install_existing(args.install_existing, args.draft_root)
+            result = install_existing(args.install_existing, args.draft_root, args.name, args.target_platform)
         elif args.remember_root:
             core.require(bool(args.draft_root), '--remember-root requires --draft-root')
             result = jianying_paths.remember(args.draft_root)

@@ -335,7 +335,7 @@ class JianyingContractTests(unittest.TestCase):
         plan={'duration':5,'rallies':[{'id':'a','source_id':'v1','source_start':12.5,'output_start':0,'output_end':2},
                                     {'id':'b','source_id':'v1','source_start':30,'output_start':2,'output_end':5}]}
         args=argparse.Namespace(project=str(project),threshold=10,fps=30,resolution='source',allow_pending=False,
-                               draft_root=str(root/'drafts'),name='tennis')
+                               draft_root=str(root/'drafts'),name='tennis',target_platform='windows')
         return p,plan,args
     def test_new_folder_preserves_separate_source_trims_and_metadata(self):
         with tempfile.TemporaryDirectory() as td:

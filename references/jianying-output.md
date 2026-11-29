@@ -2,7 +2,7 @@
 
 The adapter uses the third-party [pyJianYingDraft](https://github.com/GuanYixuan/pyJianYingDraft) API. It creates a **new** draft from the same evidence-gated selection plan; it does not load/decrypt an existing draft, edit a live project, or automate app export. It does not provide CapCut output.
 
-This is an experimental integration. File-level checks and adapter contract tests are different from a real library/app acceptance test. Opening, playing and editing the generated draft in the target Jianying version has not completed end-to-end acceptance. Do not claim app compatibility or real-library end-to-end validation from these tests.
+Test the generated draft in the target Jianying version. File and timeline checks cover the package structure. Confirm playback in the app before reporting app compatibility.
 
 ## Discover before long analysis
 
@@ -24,7 +24,7 @@ For a previously generated TennisCut draft, use its unpacked folder from the ear
 python3 scripts/jianying.py --install-existing "/path/to/original-draft-folder"
 ```
 
-The recovery command checks source media, cuts, and duration, updates the copied project's destination paths and preserves existing edits. Once placed, check the actual draft in Jianying. This step can run without FFmpeg, the optional draft library, or another video analysis.
+For an older draft already listed on a Mac, give the recovery a new name by adding `--name "TennisCut Mac repair"`. On macOS the command rebuilds the project into Mac format, adds its two entry points for the draft and timeline, and bundles the original media locally. It uses FFmpeg and ffprobe for the cover and audio stream information. It reuses saved cuts directly and does not require pyJianYingDraft. Once placed, check the actual draft in Jianying.
 
 For a configured custom root:
 
@@ -45,7 +45,7 @@ python3 scripts/jianying.py /path/to/private-project --name tennis-8plus-unique
 
 Or pass the verified custom root explicitly. Automatic selection fails clearly rather than choosing an export directory itself. Only after discovery/configuration checks actually fail, a user-approved export-only fallback can use `--draft-root /path/to/draft-output`. That produces files but does not establish that the application registered or accepts them. An empty root is not automatically remembered as verified.
 
-The saved project threshold is used unless explicitly overridden. The canvas defaults to the selected source’s displayed resolution, matching the default MP4 export. Use `--resolution source` or omit it; pass `--resolution 2560x1440` only for an explicit 2K request. Mixed source dimensions need separate exports or a user-chosen combined canvas, using the same choice for the MP4 and draft. For each selected rally, the draft references the original video and writes independent source/target time ranges on one video track. Embedded audio uses normal volume and speed. Original sources must stay available at their recorded paths.
+The saved project threshold is used unless explicitly overridden. The canvas defaults to the selected source’s displayed resolution, matching the default MP4 export. Use `--resolution source` or omit it; pass `--resolution 2560x1440` only for an explicit 2K request. Mixed source dimensions need separate exports or a user-chosen combined canvas, using the same choice for the MP4 and draft. Each rally is stored as an independent clip with its original time ranges and source audio. On Mac the adapter writes `draft_info.json`, registers media and puts local copies inside the project. On APFS, cloning is used when available. Allow enough disk space for full copies otherwise. Windows output keeps references to the original sources at their recorded paths. If the intended editor runs on Windows and the generator runs on Mac, use `--target-platform windows` for a standalone output folder.
 
 Create only a uniquely named new draft. Never overwrite existing drafts, transplant identifiers from existing projects, or edit `root_meta_info.json` to force registration while the editor may be using it. Merely copying a directory is not proof that it appears on the home screen.
 
