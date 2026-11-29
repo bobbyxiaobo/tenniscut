@@ -163,9 +163,13 @@ def add_choice_labels(entries, deadline):
     return media_read
 
 
-def inspect_selection(paths, exclude=(), include_folders=False):
+def inspect_selection(paths, exclude=(), include_folders=False, scope=None):
     started = time.monotonic()
     roots = [Path(p).expanduser().resolve() for p in paths]
+    if scope is not None:
+        scope = Path(scope).expanduser().resolve()
+        if any(not p.is_relative_to(scope) for p in roots):
+            raise SelectionError('所选位置不在当前项目中。')
     directory = roots[0] if len(roots) == 1 and roots[0].is_dir() else None
     folders = []
     if directory is not None:
@@ -175,12 +179,14 @@ def inspect_selection(paths, exclude=(), include_folders=False):
             for item in directory.iterdir():
                 if item.name.startswith('.'):
                     continue
+                if scope is not None and item.is_symlink() and not item.resolve().is_relative_to(scope):
+                    continue
                 if item.suffix.lower() in VIDEO_SUFFIXES and item.is_file() and item.resolve() not in excluded:
                     videos.append(item)
                 elif include_folders and item.is_dir():
                     folders.append({'label': item.name, 'path': str(item)})
             videos.sort(key=lambda item: item.name.casefold())
-            folders.sort(key=lambda item: item['label'].casefold())
+            folders.sort(key=lambda item: (not tennis_name(item['label']), item['label'].casefold()))
         except OSError as e:
             raise SelectionError('Cannot read this folder: ' + str(e)) from e
         next_step = 'select_source_files' if videos else ('select_subfolder' if folders else 'choose_another_folder')
@@ -309,10 +315,14 @@ def remember_selection(result):
 
 
 def location_menu(recent=None, workspace=None):
-    home = Path.home()
-    choices = [(recent, '上次的素材文件夹'), (workspace, '当前项目'), (home/'Downloads', '下载'),
-               (home/'Desktop', '桌面'), (home/'Movies', '影片'), (home/'Videos', '视频'),
-               (home/'Documents', '文稿'), (home, '个人文件夹')]
+    if workspace:
+        choices = [(workspace, '当前项目')]
+    else:
+        home = Path.home()
+        choices = [(recent, f'上次的文件夹（{Path(recent).name}）' if recent else ''),
+                   (home/'Downloads', '下载'), (home/'Desktop', '桌面'),
+                   (home/'Movies', '影片'), (home/'Videos', '视频'),
+                   (home/'Documents', '文稿'), (home, '个人文件夹')]
     locations = []
     seen = set()
     for folder, label in choices:
@@ -388,42 +398,24 @@ def find_videos(roots, query='', exclude=(), tennis_only=False):
             'unreadable_count': unreadable, 'media_content_read': media_read, 'media_uploaded': False}
 
 
-def start_source(chat_only=True, initial=None, workspace=None):
-    # Older callers supply chat_only; all default starts now work without a window.
-    # A mounted workspace is an explicit scope; never search a remote host's home for user footage.
+def start_source(chat_only=False, initial=None, workspace=None):
+    # Scoped mounts may belong to a remote host. Offer that folder without opening its desktop.
     if workspace:
-        root = Path(workspace).expanduser().resolve()
-        locations = [{'label': '当前项目', 'path': str(root)}] if root.is_dir() else []
-        result = {'status': 'needs_location', 'next_step': 'select_location', 'locations': locations}
-        start = root
-    else:
-        start = Path(initial).expanduser() if initial else read_recent()
-        result = location_menu(start)
-    if start and start.is_dir():
-        try:
-            listing = inspect_selection([start], include_folders=True)
-        except (SelectionError, OSError, ValueError) as error:
-            result['listing_error'] = str(error)
-            result['locations'] = [loc for loc in result['locations'] if loc['path'] != str(start.resolve())]
-        else:
-            if listing['videos'] or (workspace and listing['folders']):
-                result.update(listing, status='suggested')
-                return result
-            if workspace:
-                result['locations'] = []
-    if not workspace:
-        roots = [loc['path'] for loc in result['locations'] if loc['label'] in ('下载', '桌面', '影片', '视频')]
-        found = find_videos(roots, tennis_only=True)
-        if found['videos']:
-            result.update(found)
-    return result
+        return location_menu(workspace=workspace)
+    recent = Path(initial).expanduser() if initial else read_recent()
+    if not chat_only:
+        # Do not start macOS Tk when the native bridge is unavailable: it can abort the process.
+        backends = [b for b in available_backends() if b != 'tk' or platform.system() != 'Darwin']
+        if backends:
+            return pick_or_suggest(backends[0], recent, 'folder')
+    return location_menu(recent)
 
 
 def pick_or_suggest(backend, initial, kind):
     try:
         selected = choose(backend, initial, kind)
     except (SelectionError, OSError, ValueError) as error:
-        result = start_source(initial=initial)
+        result = location_menu(initial or read_recent())
         result['picker_error'] = str(error)
         return result
     remember_selection(selected)
@@ -434,19 +426,27 @@ def chat_prompt(result):
     if result.get('files_selected') or result['status'] == 'cancelled':
         return None
     videos = result.get('videos', [])
+    folders = result.get('folders', [])
     if videos:
-        lines = ['想剪哪段？']
+        directory = result.get('directory')
+        lines = [f'「{Path(directory).name}」里想剪哪段？' if directory else '想剪哪段？']
         for index, entry in enumerate(videos[:4], 1):
             label = entry['choice_label']
             if sum(v['name'] == entry['name'] for v in videos) > 1:
                 label += ' · ' + Path(entry['path']).parent.name
             lines.append(f"{index}. {label}")
         lines.append('回复编号即可，也可以说“换位置”。' if len(videos) <= 4 else '回复编号即可，也可以说“更多”或“换位置”。')
+        if folders:
+            lines.append('也可以进入子文件夹：' + '、'.join(c['label'] for c in folders[:4]) + '。')
         return '\n'.join(lines)
-    choices = result.get('folders') or result.get('locations', [])
+    if folders:
+        return '请选择素材所在的子文件夹：' + '、'.join(c['label'] for c in folders[:4]) + '。也可以说“换位置”。'
+    if result.get('next_step') == 'choose_another_folder':
+        return '这个文件夹里没有找到支持的视频。请选择其他素材文件夹。'
+    choices = result.get('locations', [])
     if choices:
-        return '视频放在哪儿？可以选' + '、'.join('「' + c['label'] + '」' for c in choices[:4]) + '，也可以直接选文件。'
-    return '请选择一个可访问的视频或素材文件夹。'
+        return '先选素材文件夹：' + '、'.join('「' + c['label'] + '」' for c in choices[:4]) + '。点选或回复名称即可。'
+    return '请用当前应用的文件夹选择功能，选择或授权素材文件夹。'
 
 
 def main():
@@ -454,7 +454,7 @@ def main():
     sub = parser.add_subparsers(dest='command')
     sub.add_parser('capabilities')
     q = sub.add_parser('start')
-    q.add_argument('--chat', action='store_true', help='Chat selection (also the default)')
+    q.add_argument('--chat', action='store_true', help='Choose the source folder in chat without opening a window')
     q.add_argument('--initial-dir')
     q.add_argument('--workspace')
     q = sub.add_parser('browse')
@@ -481,14 +481,15 @@ def main():
                       'requires_local_graphical_session': True,
                       'permission_to_show_dialog_not_verified': True, 'opens_dialog': False}
         elif args.command in (None, 'start'):
-            result = start_source(initial=getattr(args, 'initial_dir', None), workspace=getattr(args, 'workspace', None))
+            result = start_source(chat_only=getattr(args, 'chat', False), initial=getattr(args, 'initial_dir', None),
+                                  workspace=getattr(args, 'workspace', None))
         elif args.command == 'find':
             result = find_videos(args.directory, args.name, args.exclude)
         elif args.command == 'browse':
-            result = location_menu(read_recent(), args.workspace)
+            result = location_menu(workspace=args.workspace) if args.workspace else location_menu(read_recent())
             if args.directory:
                 try:
-                    listing = inspect_selection([args.directory], args.exclude, include_folders=True)
+                    listing = inspect_selection([args.directory], args.exclude, include_folders=True, scope=args.workspace)
                 except (SelectionError, OSError, ValueError) as error:
                     result['listing_error'] = str(error)
                 else:

@@ -2,9 +2,7 @@
 
 ## Source selection precedes the two settings
 
-Start with the user's choice of local video file(s) or a folder. Exact files proceed directly to editing settings. For a folder, show the candidate names, sizes, dates added and durations unless the user already specified which files to use. Use the [source picker](source-selection.md) when needed. A previous folder may supply candidates for a numbered chat list; an explicit continuation reuses its project.
-
-Start with the numbered video choices from the source helper. Use a readable file the user already picked. A folder name or number is sufficient for chat selection. When helpful, explain that the original video can stay on the computer. Enumerate selected sources before initialization and exclude known exports.
+Use the [source picker](source-selection.md) first. A bare request opens a folder chooser when available. Otherwise offer folder choices in chat. Remembered and mounted locations can be offered as choices. Once the user has picked a folder, present the videos directly inside it with filenames, sizes, dates added and durations. The user can select a video by number. An explicitly provided folder or exact file answers its corresponding step. Continue an existing task with its confirmed footage.
 
 Check the actual filesystem and host permissions. Help obtain local directory/workspace access when it is missing. For cloud/remote runtimes with no local mount, explain the missing access and offer an accessible workspace or optional attachment instead of claiming a local path will work universally. Keep the distinction explicit: source-video upload is not required by these local scripts, but screenshots inspected by a hosted model can leave the machine for analysis.
 

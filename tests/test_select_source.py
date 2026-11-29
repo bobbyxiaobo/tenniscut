@@ -140,36 +140,53 @@ class ChatIntakeTests(unittest.TestCase):
             mock.start()
             self.addCleanup(mock.stop)
 
-    def test_first_start_offers_only_likely_sources_without_gui_or_history(self):
-        for folder in ('other','tenniscut-exports'):
-            (self.downloads/folder).mkdir()
-            (self.downloads/folder/'private.mov').touch()
-        (self.downloads/'other.mov').touch()
-        (self.court/'tennis-highlights.mp4').touch()
-        with patch.object(source, 'choose', side_effect=AssertionError('default must never open a window')):
-            first = source.start_source()
-        self.assertEqual(first['next_step'], 'select_source_files')
-        self.assertEqual([v['path'] for v in first['videos']], [str(self.movie)])
-        self.assertIn('1. IMG_0451.MOV', source.chat_prompt(first))
-        self.assertFalse(first['files_selected'])
-        self.assertFalse(self.profile.exists())
+    def test_first_start_opens_folder_picker_then_lists_only_chosen_videos(self):
+        another = self.downloads/'unselected.mp4'
+        another.touch()
+        reply = types.SimpleNamespace(returncode=0, stderr='', stdout=json.dumps([str(self.court)]))
+        with patch.object(source, 'available_backends', return_value=['macos']), \
+             patch.object(source.shutil, 'which', return_value='/usr/bin/osascript'), \
+             patch.object(source.subprocess, 'run', return_value=reply) as panel, \
+             patch.object(sys, 'argv', ['select_source.py', 'start']), patch('builtins.print') as printed:
+            self.assertEqual(source.main(), 0)
+        panel.assert_called_once()
+        self.assertEqual(panel.call_args.args[0][-3], 'folder')
+        result = json.loads(printed.call_args.args[0])
+        self.assertEqual(result['next_step'], 'select_source_files')
+        self.assertEqual([v['path'] for v in result['videos']], [str(self.movie)])
+        self.assertIn('1. IMG_0451.MOV', result['chat_prompt'])
+        self.assertFalse(result['files_selected'])
+        self.assertEqual(source.read_recent(), self.court)
 
-    def test_failed_panel_returns_prior_candidates_cross_invocations(self):
+    def test_chat_first_step_never_lists_or_auto_reuses_any_folder(self):
+        for remembered in (False, True):
+            if remembered:
+                source.remember_selection(source.inspect_selection([self.movie]))
+            with patch.object(source, 'choose', side_effect=AssertionError('no GUI')), \
+                 patch.object(source, 'inspect_selection', side_effect=AssertionError('no listing')), \
+                 patch.object(source, 'find_videos', side_effect=AssertionError('no search')):
+                result = source.start_source(chat_only=True)
+            self.assertEqual(result['next_step'], 'select_location')
+            self.assertNotIn('videos', result)
+            self.assertIn('下载', source.chat_prompt(result))
+            if remembered:
+                self.assertEqual(result['locations'][0]['path'], str(self.court))
+
+    def test_failed_default_dialog_offers_locations_once(self):
         source.remember_selection(source.inspect_selection([self.movie]))
-        with patch.object(source.platform, 'system', return_value='Darwin'), \
+        with patch.object(source, 'available_backends', return_value=['macos', 'tk']), \
              patch.object(source, 'choose', side_effect=source.SelectionError('Connection invalid')) as picker:
-            response = source.pick_or_suggest('macos', None, 'source')
-        picker.assert_called_once_with('macos', None, 'source')
-        self.assertEqual(response['status'], 'suggested')
-        self.assertFalse(response['files_selected'])
-        self.assertEqual([v['name'] for v in response['videos']], ['IMG_0451.MOV'])
-        self.assertEqual(response['picker_error'], 'Connection invalid')
+            response = source.start_source()
+        picker.assert_called_once_with('macos', self.court, 'folder')
+        self.assertEqual(response['next_step'], 'select_location')
+        self.assertNotIn('videos', response)
+        self.assertNotIn('Connection invalid', source.chat_prompt(response))
 
     def test_cancel_stops_instead_of_auto_scanning(self):
-        with patch.object(source.platform, 'system', return_value='Darwin'), \
+        with patch.object(source, 'available_backends', return_value=['macos']), \
              patch.object(source, 'choose', return_value={'status':'cancelled'}), \
-             patch.object(source, 'inspect_selection', side_effect=AssertionError('cancelled')):
-            self.assertEqual(source.pick_or_suggest('macos', None, 'source')['status'], 'cancelled')
+             patch.object(source, 'location_menu', side_effect=AssertionError('cancelled')):
+            self.assertEqual(source.start_source()['status'], 'cancelled')
         self.assertFalse(self.profile.exists())
 
     def test_search_for_partial_name_stays_in_chosen_places_and_depth(self):
@@ -206,9 +223,15 @@ class ChatIntakeTests(unittest.TestCase):
                                     env=env, capture_output=True, text=True, check=True)
             return json.loads(result.stdout)
         start = run('select_source.py', 'start')
-        self.assertIn('1. IMG_0451.MOV', start['chat_prompt'])
+        self.assertEqual(start['next_step'], 'select_location')
+        self.assertNotIn('videos', start)
+        place = next(p['path'] for p in start['locations'] if p['label'] == '下载')
+        menu = run('select_source.py', 'browse', place)
+        folder = next(p['path'] for p in menu['folders'] if p['label'] == '周末网球')
+        listing = run('select_source.py', 'browse', folder)
+        self.assertIn('1. IMG_0451.MOV', listing['chat_prompt'])
         self.assertFalse(project.exists())
-        video = start['videos'][0]
+        video = listing['videos'][0]
         selected = run('select_source.py', 'inspect', video['path'])
         self.assertTrue(selected['files_selected'])
         self.assertEqual(selected['next_step'], 'collect_editing_settings')
@@ -220,16 +243,17 @@ class ChatIntakeTests(unittest.TestCase):
         self.assertEqual(set(check['missing_dependencies']), {'ffmpeg','ffprobe','Pillow'})
         self.assertFalse(check['installation_performed'])
         self.assertEqual(check['questions'], [])
-        self.assertEqual(run('select_source.py', 'start', '--chat')['directory'], str(self.court))
+        next_start = run('select_source.py', 'start', '--chat')
+        self.assertEqual(next_start['locations'][0]['path'], str(self.court))
+        self.assertNotIn('videos', next_start)
 
-    def test_missing_or_unreadable_saved_folder_offers_locations(self):
+    def test_missing_saved_folder_still_offers_locations(self):
         source.remember_selection(source.inspect_selection([self.movie]))
-        with patch.object(source, 'inspect_selection', side_effect=PermissionError('access denied')):
-            self.assertIn('listing_error', source.start_source())
         self.movie.unlink()
         self.court.rmdir()
         self.assertIsNone(source.read_recent())
-        fallback = source.start_source()
+        with patch.object(source, 'available_backends', return_value=[]):
+            fallback = source.start_source()
         self.assertEqual(fallback['next_step'], 'select_location')
         self.assertIn('下载', source.chat_prompt(fallback))
 
@@ -241,8 +265,8 @@ class ChatIntakeTests(unittest.TestCase):
              patch('builtins.print') as printed:
             self.assertEqual(source.main(), 0)
         result = json.loads(printed.call_args.args[0])
-        self.assertEqual(result['next_step'], 'select_source_files')
-        self.assertIn('1. IMG_0451.MOV', result['chat_prompt'])
+        self.assertEqual(result['next_step'], 'select_location')
+        self.assertIn('下载', result['chat_prompt'])
         self.assertNotIn('Connection invalid', result['chat_prompt'])
         self.assertIn('picker_error', result)
 
@@ -250,11 +274,16 @@ class ChatIntakeTests(unittest.TestCase):
         source.remember_selection(source.inspect_selection([self.movie]))
         project = self.home/'project'
         project.mkdir()
-        with patch.object(source, 'find_videos', side_effect=AssertionError('outside scope')):
-            empty = source.start_source(workspace=project)
-            self.assertEqual(empty['locations'], [])
-            self.assertIn('请选择', source.chat_prompt(empty))
-            (project/'A.mp4').touch()
-            self.assertEqual([v['name'] for v in source.start_source(workspace=project)['videos']], ['A.mp4'])
+        (project/'A.mp4').touch()
+        with patch.object(source, 'choose', side_effect=AssertionError('outside scope')):
+            initial = source.start_source(workspace=project)
+        self.assertEqual([item['path'] for item in initial['locations']], [str(project)])
+        self.assertNotIn('videos', initial)
+        with self.assertRaises(source.SelectionError):
+            source.inspect_selection([self.court], scope=project)
+        (project/'link.mov').symlink_to(self.movie)
+        listing = source.inspect_selection([project], scope=project)
+        self.assertEqual([v['name'] for v in listing['videos']], ['A.mp4'])
+        self.assertFalse(listing['files_selected'])
 
 if __name__=='__main__':unittest.main(verbosity=2)

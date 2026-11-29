@@ -1,6 +1,6 @@
 interface:
   display_name: "tenniscut"
-  short_description: "说「剪网球」就开始选片，保留多拍对拉并导出精华"
+  short_description: "说「剪网球」，先选素材文件夹，再挑视频剪出多拍回合"
   default_prompt: "剪网球 $tenniscut"
 
 policy:

@@ -1,18 +1,18 @@
 # Selecting local tennis footage
 
-For a new edit use `start` and display `chat_prompt`. The default is a numbered chat list on every OS. Use the system picker only when explicitly requested. A failed explicit or legacy `choose` call returns the same chat choices; explicit cancellation ends selection.
+For a bare trigger, prefer a host folder chooser if it exists. Otherwise use `start` on an interactive desktop. The helper tries one available folder picker and waits for selection or cancellation. When the host is known to lack GUI access, use `start --chat`. Both GUI failure and chat-only startup offer folder choices; an explicit cancellation ends the flow.
 
-With a remembered source directory, list its videos. In a local session with no reusable videos, look for tennis-named videos and tennis-named immediate child folders in Downloads, Desktop and Movies/Videos, skipping common export names. Show up to four choices first, offer “更多” for the remainder, and preserve the displayed numbers on follow-up. If none match, give location choices. A reply such as “桌面” opens just that level. In a mounted or explicitly selected project, pass `--workspace DIR` to confine the initial suggestions to it. If local storage is unavailable, use the host’s grant-access or attachment action.
+Only after the user chooses a folder, show videos directly inside it as numbered choices. A native folder selection already includes this list. For a host or chat folder selection, call `browse DIR`. Remembered folders may be offered or used as a dialog's starting location. A mounted workspace uses `start --workspace DIR` to offer it as a folder choice and `browse CHOSEN --workspace DIR` when selected. A project open in the host alone does not select the footage. Keep the shown numbers and metadata in chat and support “更多” and “换位置”. For an explicit file, skip folder selection.
 
 The last explicitly selected directory is stored locally beside preferences in `last-source-folder.json`. Only the folder is remembered. Automatic suggestions and cancellation do not replace it. Read-only preferences still allow selection.
 
-If someone asks for help finding their footage, use `find` on the named or common local media locations, or just the accessible footage workspace in a remote session. It checks those directories and their immediate children, skips symbolic links and hidden items, and limits the time, entries scanned, and results shown. It accepts partial camera names such as “IMG5680” for “IMG_5680.MOV”. A suggested file requires a user choice. If results are limited, say which locations were checked and offer to narrow by folder or filename. An empty result describes only the places searched.
+If someone asks for help finding their footage, use `find` within the location(s) the user chose to search. It checks those directories and their immediate children, skips symbolic links and hidden items, and limits the time, entries scanned, and results shown. It accepts partial camera names such as “IMG5680” for “IMG_5680.MOV”. A suggested file requires a user choice. If results are limited, say which locations were checked and offer to narrow by folder or filename. An empty result describes only the places searched.
 
 From the skill directory:
 
 ```bash
-python3 scripts/select_source.py start                 # numbered chat suggestions
-python3 scripts/select_source.py start --chat          # compatible explicit chat spelling
+python3 scripts/select_source.py start                 # folder dialog or chat folder choices
+python3 scripts/select_source.py start --chat          # folder choices without a window
 python3 scripts/select_source.py browse                # location shortcuts
 python3 scripts/select_source.py browse "/chosen/dir"  # immediate videos and subfolders
 python3 scripts/select_source.py find "/chosen/dir" --name 5680
