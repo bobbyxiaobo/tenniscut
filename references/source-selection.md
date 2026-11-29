@@ -1,8 +1,8 @@
 # Selecting local tennis footage
 
-For a new edit use `start`. On macOS it tries the native file/folder panel once; on GUI failure it returns chat choices. A known blocked or headless host can call `start --chat` directly. If the host stops the command before Python runs, use the latter in a permitted workspace. An explicit cancellation stops selection. Follow errors caused by filesystem permissions through the host’s normal access mechanism.
+For a new edit use `start` and display `chat_prompt`. The default is a numbered chat list on every OS. Use the system picker only when explicitly requested. A failed explicit or legacy `choose` call returns the same chat choices; explicit cancellation ends selection.
 
-Chat choices require no path entry. With a readable previous source folder the helper shows its immediate videos and child folders for selection. For first use or a moved folder it offers existing locations (Downloads, Desktop, Movies, etc.). Pass the user’s actual project as `--workspace` when provided by the host; omit for a skill install or unrelated scratch directory. `browse DIR` opens only the chosen level. Offer compact numbered choices, subfolder navigation and “换位置”. For long lists page the options and keep the displayed number-to-path mapping. In remote sessions offer accessible workspace files or host attachments, never a server home directory described as the user's Mac.
+With a remembered source directory, list its videos. In a local session with no reusable videos, look for tennis-named videos and tennis-named immediate child folders in Downloads, Desktop and Movies/Videos, skipping common export names. Show up to four choices first, offer “更多” for the remainder, and preserve the displayed numbers on follow-up. If none match, give location choices. A reply such as “桌面” opens just that level. In a mounted or explicitly selected project, pass `--workspace DIR` to confine the initial suggestions to it. If local storage is unavailable, use the host’s grant-access or attachment action.
 
 The last explicitly selected directory is stored locally beside preferences in `last-source-folder.json`. Only the folder is remembered. Automatic suggestions and cancellation do not replace it. Read-only preferences still allow selection.
 
@@ -11,8 +11,8 @@ If someone asks for help finding their footage, use `find` on the named or commo
 From the skill directory:
 
 ```bash
-python3 scripts/select_source.py start                 # native or chat intake
-python3 scripts/select_source.py start --chat          # no GUI needed
+python3 scripts/select_source.py start                 # numbered chat suggestions
+python3 scripts/select_source.py start --chat          # compatible explicit chat spelling
 python3 scripts/select_source.py browse                # location shortcuts
 python3 scripts/select_source.py browse "/chosen/dir"  # immediate videos and subfolders
 python3 scripts/select_source.py find "/chosen/dir" --name 5680

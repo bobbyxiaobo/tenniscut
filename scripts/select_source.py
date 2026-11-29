@@ -331,8 +331,16 @@ def location_menu(recent=None, workspace=None):
     return {'status': 'needs_location', 'next_step': 'select_location', 'locations': locations}
 
 
-def find_videos(roots, query='', exclude=()):
-    """List possible videos only on request; limit search to one subfolder level."""
+def tennis_name(name):
+    return 'tennis' in name.casefold() or '网球' in name or '網球' in name
+
+
+def generated_name(name):
+    return any(word in name.casefold() for word in ('export', 'highlight', '成片', '导出', '精华', '精華'))
+
+
+def find_videos(roots, query='', exclude=(), tennis_only=False):
+    """Search one level down. On automatic discovery, limit matches to tennis-named items."""
     started = time.monotonic()
     deadline = started + LIST_BUDGET
     roots = list(dict.fromkeys(Path(p).expanduser().resolve() for p in roots))
@@ -353,12 +361,14 @@ def find_videos(roots, query='', exclude=()):
                         limited = True
                         break
                     inspected += 1
-                    if child.name.startswith('.') or child.is_symlink():
+                    if child.name.startswith('.') or child.is_symlink() or (tennis_only and generated_name(child.name)):
                         continue
                     path = Path(child.path)
                     if depth == 0 and child.is_dir(follow_symlinks=False):
-                        queue.append((path, 1))
+                        if not tennis_only or tennis_name(child.name):
+                            queue.append((path, 1))
                     elif (path.suffix.lower() in VIDEO_SUFFIXES and path not in excluded
+                          and (not tennis_only or depth == 1 or tennis_name(child.name))
                           and key in ''.join(ch for ch in child.name.casefold() if ch.isalnum())
                           and child.is_file(follow_symlinks=False)):
                         try:
@@ -378,41 +388,73 @@ def find_videos(roots, query='', exclude=()):
             'unreadable_count': unreadable, 'media_content_read': media_read, 'media_uploaded': False}
 
 
-def start_source(chat_only=False, initial=None, workspace=None):
-    recent = read_recent()
-    start = Path(initial).expanduser() if initial else recent
-    if start and not start.is_dir():
-        start = recent
-    reason = None
-    if not chat_only and platform.system() == 'Darwin':
-        try:
-            result = choose('macos', start, 'source')
-        except (SelectionError, OSError, ValueError) as error:
-            reason = str(error)
-        else:
-            remember_selection(result)
-            return result  # Cancellation is final.
-    result = location_menu(start, workspace)
-    if reason:
-        result['picker_error'] = reason
-    if start:
+def start_source(chat_only=True, initial=None, workspace=None):
+    # Older callers supply chat_only; all default starts now work without a window.
+    # A mounted workspace is an explicit scope; never search a remote host's home for user footage.
+    if workspace:
+        root = Path(workspace).expanduser().resolve()
+        locations = [{'label': '当前项目', 'path': str(root)}] if root.is_dir() else []
+        result = {'status': 'needs_location', 'next_step': 'select_location', 'locations': locations}
+        start = root
+    else:
+        start = Path(initial).expanduser() if initial else read_recent()
+        result = location_menu(start)
+    if start and start.is_dir():
         try:
             listing = inspect_selection([start], include_folders=True)
         except (SelectionError, OSError, ValueError) as error:
             result['listing_error'] = str(error)
             result['locations'] = [loc for loc in result['locations'] if loc['path'] != str(start.resolve())]
         else:
-            if listing['videos'] or listing['folders']:
+            if listing['videos'] or (workspace and listing['folders']):
                 result.update(listing, status='suggested')
+                return result
+            if workspace:
+                result['locations'] = []
+    if not workspace:
+        roots = [loc['path'] for loc in result['locations'] if loc['label'] in ('下载', '桌面', '影片', '视频')]
+        found = find_videos(roots, tennis_only=True)
+        if found['videos']:
+            result.update(found)
     return result
+
+
+def pick_or_suggest(backend, initial, kind):
+    try:
+        selected = choose(backend, initial, kind)
+    except (SelectionError, OSError, ValueError) as error:
+        result = start_source(initial=initial)
+        result['picker_error'] = str(error)
+        return result
+    remember_selection(selected)
+    return selected
+
+
+def chat_prompt(result):
+    if result.get('files_selected') or result['status'] == 'cancelled':
+        return None
+    videos = result.get('videos', [])
+    if videos:
+        lines = ['想剪哪段？']
+        for index, entry in enumerate(videos[:4], 1):
+            label = entry['choice_label']
+            if sum(v['name'] == entry['name'] for v in videos) > 1:
+                label += ' · ' + Path(entry['path']).parent.name
+            lines.append(f"{index}. {label}")
+        lines.append('回复编号即可，也可以说“换位置”。' if len(videos) <= 4 else '回复编号即可，也可以说“更多”或“换位置”。')
+        return '\n'.join(lines)
+    choices = result.get('folders') or result.get('locations', [])
+    if choices:
+        return '视频放在哪儿？可以选' + '、'.join('「' + c['label'] + '」' for c in choices[:4]) + '，也可以直接选文件。'
+    return '请选择一个可访问的视频或素材文件夹。'
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest='command', required=True)
+    sub = parser.add_subparsers(dest='command')
     sub.add_parser('capabilities')
     q = sub.add_parser('start')
-    q.add_argument('--chat', action='store_true', help='Use chat selection without a GUI')
+    q.add_argument('--chat', action='store_true', help='Chat selection (also the default)')
     q.add_argument('--initial-dir')
     q.add_argument('--workspace')
     q = sub.add_parser('browse')
@@ -438,8 +480,8 @@ def main():
             result = {'backends': backends, 'combined_file_folder_picker': 'macos' in backends,
                       'requires_local_graphical_session': True,
                       'permission_to_show_dialog_not_verified': True, 'opens_dialog': False}
-        elif args.command == 'start':
-            result = start_source(args.chat, args.initial_dir, args.workspace)
+        elif args.command in (None, 'start'):
+            result = start_source(initial=getattr(args, 'initial_dir', None), workspace=getattr(args, 'workspace', None))
         elif args.command == 'find':
             result = find_videos(args.directory, args.name, args.exclude)
         elif args.command == 'browse':
@@ -456,8 +498,9 @@ def main():
             result = inspect_selection(args.path, args.exclude)
             remember_selection(result)
         else:
-            result = choose(args.backend, args.initial_dir, args.kind)
-            remember_selection(result)
+            result = pick_or_suggest(args.backend, args.initial_dir, args.kind)
+        if args.command in (None, 'start', 'choose', 'browse', 'find'):
+            result['chat_prompt'] = chat_prompt(result)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (SelectionError, OSError, ValueError) as e:
