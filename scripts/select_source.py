@@ -12,6 +12,7 @@ import platform
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 
 VIDEO_SUFFIXES = {'.mp4', '.mov', '.m4v', '.mkv', '.avi', '.webm', '.mts', '.m2ts', '.mpg', '.mpeg'}
@@ -148,19 +149,41 @@ def choice_label(entry):
     return ' · '.join([entry['name'], size_label, date_label, duration_label])
 
 
-def inspect_selection(paths, exclude=()):
+def add_choice_labels(entries, deadline):
+    ffprobe = shutil.which('ffprobe')
+    mdls = shutil.which('mdls') if sys.platform == 'darwin' else None
+    def probe(entry):
+        return read_duration(entry['path'], ffprobe, mdls, deadline)
+    media_read = False
+    with ThreadPoolExecutor(max_workers=min(4, len(entries))) as workers:
+        for entry, (seconds, attempted_read) in zip(entries, workers.map(probe, entries)):
+            entry['duration_seconds'] = seconds
+            entry['choice_label'] = choice_label(entry)
+            media_read |= attempted_read
+    return media_read
+
+
+def inspect_selection(paths, exclude=(), include_folders=False):
     started = time.monotonic()
     roots = [Path(p).expanduser().resolve() for p in paths]
     directory = roots[0] if len(roots) == 1 and roots[0].is_dir() else None
+    folders = []
     if directory is not None:
         excluded = {Path(p).expanduser().resolve() for p in exclude}
         try:
-            videos = sorted((p for p in directory.iterdir() if not p.name.startswith('.')
-                             and p.suffix.lower() in VIDEO_SUFFIXES and p.is_file() and p.resolve() not in excluded),
-                            key=lambda p: p.name.casefold())
+            videos = []
+            for item in directory.iterdir():
+                if item.name.startswith('.'):
+                    continue
+                if item.suffix.lower() in VIDEO_SUFFIXES and item.is_file() and item.resolve() not in excluded:
+                    videos.append(item)
+                elif include_folders and item.is_dir():
+                    folders.append({'label': item.name, 'path': str(item)})
+            videos.sort(key=lambda item: item.name.casefold())
+            folders.sort(key=lambda item: item['label'].casefold())
         except OSError as e:
             raise SelectionError('Cannot read this folder: ' + str(e)) from e
-        next_step = 'select_source_files' if videos else 'choose_another_folder'
+        next_step = 'select_source_files' if videos else ('select_subfolder' if folders else 'choose_another_folder')
     else:
         if any(p.is_dir() for p in roots):
             raise SelectionError('请选择一个文件夹，或只选视频文件（可多选）。')
@@ -170,22 +193,11 @@ def inspect_selection(paths, exclude=()):
         videos = list(dict.fromkeys(roots))
         next_step = 'collect_editing_settings'
     entries = [file_entry(p) for p in videos]
-    media_read = False
-    if directory is not None and entries:
-        ffprobe = shutil.which('ffprobe')
-        mdls = shutil.which('mdls') if sys.platform == 'darwin' else None
-        deadline = started + LIST_BUDGET
-        def probe(entry):
-            return read_duration(entry['path'], ffprobe, mdls, deadline)
-        with ThreadPoolExecutor(max_workers=min(4, len(entries))) as workers:
-            for entry, (seconds, attempted_read) in zip(entries, workers.map(probe, entries)):
-                entry['duration_seconds'] = seconds
-                entry['choice_label'] = choice_label(entry)
-                media_read |= attempted_read
+    media_read = add_choice_labels(entries, started + LIST_BUDGET) if directory and entries else False
     parents = {p.parent for p in videos}
     parent = directory or (parents.pop() if len(parents) == 1 else None)
     return {'status': 'selected', 'directory': str(parent) if parent else None, 'videos': entries,
-            'files_selected': directory is None, 'recursive': False, 'host_permissions_changed': False,
+            'files_selected': directory is None, 'folders': folders, 'recursive': False, 'host_permissions_changed': False,
             'media_uploaded': False, 'media_content_read': media_read, 'next_step': next_step,
             'elapsed_seconds': round(time.monotonic() - started, 6)}
 
@@ -246,7 +258,8 @@ def choose(backend='auto', initial=None, kind='folder'):
         output = result.stdout.removesuffix('\n').removesuffix('\r') if backend == 'zenity' else result.stdout
         if backend == 'zenity' and result.returncode == 1 and not result.stderr.strip():
             paths = []
-        elif result.returncode:
+        elif result.returncode or (backend == 'macos' and (not output.strip() or
+                (output.strip() == '[]' and 'connection invalid' in result.stderr.lower()))):
             raise SelectionError('Picker failed: ' + result.stderr.strip())
         elif backend == 'macos' or (backend == 'windows' and kind == 'files'):
             paths = json.loads(output) if output.strip() else []
@@ -255,13 +268,161 @@ def choose(backend='auto', initial=None, kind='folder'):
     if not paths:
         return {'status': 'cancelled', 'directory': None, 'videos': [],
                 'host_permissions_changed': False, 'media_uploaded': False}
-    return inspect_selection(paths)
+    return inspect_selection(paths, include_folders=True)
+
+
+def recent_file():
+    from session import preferences_path
+    return preferences_path().with_name('last-source-folder.json')
+
+
+def read_recent():
+    try:
+        value = json.loads(recent_file().read_text(encoding='utf-8'))
+        if isinstance(value, str) and Path(value).is_absolute() and Path(value).is_dir():
+            return Path(value)
+    except (ValueError, OSError):
+        pass
+    return None
+
+
+def remember_selection(result):
+    folder = result.get('directory')
+    if not folder or result.get('status') != 'selected':
+        return
+    tmp = None
+    try:
+        path = recent_file()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=path.parent, delete=False) as f:
+            tmp = Path(f.name)
+            json.dump(folder, f, ensure_ascii=False)
+        os.replace(tmp, path)
+    except OSError:
+        pass  # A read-only profile still allows selection in this chat.
+    finally:
+        if tmp is not None and tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def location_menu(recent=None, workspace=None):
+    home = Path.home()
+    choices = [(recent, '上次的素材文件夹'), (workspace, '当前项目'), (home/'Downloads', '下载'),
+               (home/'Desktop', '桌面'), (home/'Movies', '影片'), (home/'Videos', '视频'),
+               (home/'Documents', '文稿'), (home, '个人文件夹')]
+    locations = []
+    seen = set()
+    for folder, label in choices:
+        if not folder:
+            continue
+        folder = Path(folder).expanduser()
+        try:
+            if not folder.is_dir():
+                continue
+            path = str(folder.resolve())
+        except (OSError, RuntimeError):
+            continue
+        if path not in seen:
+            locations.append({'label': label, 'path': path})
+            seen.add(path)
+    return {'status': 'needs_location', 'next_step': 'select_location', 'locations': locations}
+
+
+def find_videos(roots, query='', exclude=()):
+    """List possible videos only on request; limit search to one subfolder level."""
+    started = time.monotonic()
+    deadline = started + LIST_BUDGET
+    roots = list(dict.fromkeys(Path(p).expanduser().resolve() for p in roots))
+    excluded = {Path(p).expanduser().resolve() for p in exclude}
+    queue = [(folder, 0) for folder in roots]
+    visited, matches = set(), {}
+    key = ''.join(ch for ch in query.casefold() if ch.isalnum())
+    inspected, unreadable = 0, 0
+    limited = False
+    for folder, depth in queue:
+        if folder in visited:
+            continue
+        visited.add(folder)
+        try:
+            with os.scandir(folder) as children:
+                for child in children:
+                    if inspected >= 3000 or time.monotonic() >= deadline:
+                        limited = True
+                        break
+                    inspected += 1
+                    if child.name.startswith('.') or child.is_symlink():
+                        continue
+                    path = Path(child.path)
+                    if depth == 0 and child.is_dir(follow_symlinks=False):
+                        queue.append((path, 1))
+                    elif (path.suffix.lower() in VIDEO_SUFFIXES and path not in excluded
+                          and key in ''.join(ch for ch in child.name.casefold() if ch.isalnum())
+                          and child.is_file(follow_symlinks=False)):
+                        try:
+                            matches[path] = file_entry(path)
+                        except OSError:
+                            unreadable += 1
+        except OSError:
+            unreadable += 1
+        if limited:
+            break
+    ordered = sorted(matches.values(), key=lambda v: (-v['modified_epoch'], v['path']))
+    entries = ordered[:12]
+    media_read = add_choice_labels(entries, deadline) if entries else False
+    return {'status': 'suggested', 'next_step': 'select_source_files' if entries else 'select_location',
+            'videos': entries, 'files_selected': False, 'searched_roots': [str(root) for root in roots],
+            'search_limited': limited, 'additional_matches': len(ordered) - len(entries),
+            'unreadable_count': unreadable, 'media_content_read': media_read, 'media_uploaded': False}
+
+
+def start_source(chat_only=False, initial=None, workspace=None):
+    recent = read_recent()
+    start = Path(initial).expanduser() if initial else recent
+    if start and not start.is_dir():
+        start = recent
+    reason = None
+    if not chat_only and platform.system() == 'Darwin':
+        try:
+            result = choose('macos', start, 'source')
+        except (SelectionError, OSError, ValueError) as error:
+            reason = str(error)
+        else:
+            remember_selection(result)
+            return result  # Cancellation is final.
+    result = location_menu(start, workspace)
+    if reason:
+        result['picker_error'] = reason
+    if start:
+        try:
+            listing = inspect_selection([start], include_folders=True)
+        except (SelectionError, OSError, ValueError) as error:
+            result['listing_error'] = str(error)
+            result['locations'] = [loc for loc in result['locations'] if loc['path'] != str(start.resolve())]
+        else:
+            if listing['videos'] or listing['folders']:
+                result.update(listing, status='suggested')
+    return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('capabilities')
+    q = sub.add_parser('start')
+    q.add_argument('--chat', action='store_true', help='Use chat selection without a GUI')
+    q.add_argument('--initial-dir')
+    q.add_argument('--workspace')
+    q = sub.add_parser('browse')
+    q.add_argument('directory', nargs='?')
+    q.add_argument('--workspace')
+    q.add_argument('--exclude', action='append', default=[])
+    q = sub.add_parser('find', help='Suggest matching videos from the specified locations')
+    q.add_argument('directory', nargs='+')
+    q.add_argument('--name', default='')
+    q.add_argument('--exclude', action='append', default=[])
     q = sub.add_parser('inspect')
     q.add_argument('path', nargs='+')
     q.add_argument('--exclude', action='append', default=[])
@@ -277,10 +438,26 @@ def main():
             result = {'backends': backends, 'combined_file_folder_picker': 'macos' in backends,
                       'requires_local_graphical_session': True,
                       'permission_to_show_dialog_not_verified': True, 'opens_dialog': False}
+        elif args.command == 'start':
+            result = start_source(args.chat, args.initial_dir, args.workspace)
+        elif args.command == 'find':
+            result = find_videos(args.directory, args.name, args.exclude)
+        elif args.command == 'browse':
+            result = location_menu(read_recent(), args.workspace)
+            if args.directory:
+                try:
+                    listing = inspect_selection([args.directory], args.exclude, include_folders=True)
+                except (SelectionError, OSError, ValueError) as error:
+                    result['listing_error'] = str(error)
+                else:
+                    result.update(listing)
+                    remember_selection(result)
         elif args.command == 'inspect':
             result = inspect_selection(args.path, args.exclude)
+            remember_selection(result)
         else:
             result = choose(args.backend, args.initial_dir, args.kind)
+            remember_selection(result)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
     except (SelectionError, OSError, ValueError) as e:

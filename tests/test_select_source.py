@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import types
@@ -30,7 +31,7 @@ class SourceSelectionTests(unittest.TestCase):
             self.assertEqual(result['directory'],str(folder.resolve()))
             self.assertEqual(result['videos'][0]['name'],'one.mov')
     def test_cancel_does_not_fall_back_to_current_directory(self):
-        completed=types.SimpleNamespace(returncode=0,stdout='',stderr='')
+        completed=types.SimpleNamespace(returncode=0,stdout='[]',stderr='')
         with patch.object(source,'available_backends',return_value=['macos']),patch.object(source.shutil,'which',return_value='/usr/bin/osascript'),patch.object(source.subprocess,'run',return_value=completed):
             result=source.choose()
         self.assertEqual(result['status'],'cancelled');self.assertIsNone(result['directory'])
@@ -121,5 +122,119 @@ class SourceSelectionTests(unittest.TestCase):
             f.touch()
             with self.assertRaises(source.SelectionError):
                 source.inspect_selection([td, f])
+
+class ChatIntakeTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name).resolve()
+        self.downloads = self.home/'Downloads'
+        self.court = self.downloads/'周末网球'
+        self.court.mkdir(parents=True)
+        self.movie = self.court/'IMG_0451.MOV'
+        self.movie.touch()
+        self.profile = self.home/'private'/'last-source-folder.json'
+        for mock in [patch.object(Path, 'home', return_value=self.home),
+                     patch.object(source, 'recent_file', return_value=self.profile),
+                     patch.object(source, 'read_duration', return_value=(90, False))]:
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def test_first_use_without_gui_uses_places_then_subfolders(self):
+        with patch.object(source, 'choose', side_effect=AssertionError('chat-only')):
+            first = source.start_source(chat_only=True)
+        self.assertEqual(first['next_step'], 'select_location')
+        downloads = next(p for p in first['locations'] if p['label'] == '下载')
+        listing = source.inspect_selection([downloads['path']], include_folders=True)
+        self.assertEqual(listing['next_step'], 'select_subfolder')
+        self.assertEqual([p['label'] for p in listing['folders']], ['周末网球'])
+        self.assertFalse(self.profile.exists())
+
+    def test_failed_panel_returns_prior_candidates_cross_invocations(self):
+        source.remember_selection(source.inspect_selection([self.movie]))
+        with patch.object(source.platform, 'system', return_value='Darwin'), \
+             patch.object(source, 'choose', side_effect=source.SelectionError('Connection invalid')) as picker:
+            response = source.start_source()
+        picker.assert_called_once_with('macos', self.court, 'source')
+        self.assertEqual(response['status'], 'suggested')
+        self.assertFalse(response['files_selected'])
+        self.assertEqual([v['name'] for v in response['videos']], ['IMG_0451.MOV'])
+        self.assertEqual(response['picker_error'], 'Connection invalid')
+
+    def test_cancel_stops_instead_of_auto_scanning(self):
+        with patch.object(source.platform, 'system', return_value='Darwin'), \
+             patch.object(source, 'choose', return_value={'status':'cancelled'}), \
+             patch.object(source, 'inspect_selection', side_effect=AssertionError('cancelled')):
+            self.assertEqual(source.start_source()['status'], 'cancelled')
+        self.assertFalse(self.profile.exists())
+
+    def test_search_for_partial_name_stays_in_chosen_places_and_depth(self):
+        for folder in (self.court/'sets', self.downloads/'.hidden', self.home/'outside'):
+            folder.mkdir()
+            (folder/'IMG_0451.MOV').touch()
+        (self.downloads/'linked').symlink_to(self.home/'outside', target_is_directory=True)
+        other = self.downloads/'img-0451.mp4'
+        other.touch()
+        (self.court/'unrelated.mov').touch()
+        found = source.find_videos([self.downloads], 'img0451', exclude=[other])
+        self.assertEqual([v['path'] for v in found['videos']], [str(self.movie)])
+        self.assertFalse(found['files_selected'])
+        self.assertFalse(self.profile.exists())
+        self.assertEqual(source.find_videos([self.downloads], 'unseen')['next_step'], 'select_location')
+
+    def test_search_shows_newest_modified_and_limits_results(self):
+        for i in range(15):
+            video = self.court/f'practice{i}.mp4'
+            video.touch()
+            os.utime(video, (i+10, i+10))
+        found = source.find_videos([self.downloads], 'practice')
+        self.assertEqual(found['additional_matches'], 3)
+        self.assertEqual([v['name'] for v in found['videos']], [f'practice{i}.mp4' for i in range(14, 2, -1)])
+
+    def test_clean_install_to_first_selection_with_missing_editing_tools(self):
+        scripts = Path(source.__file__).parent
+        project = self.home/'new-edit'
+        env = dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home), PATH='',
+                   TENNISCUT_PREFERENCES=str(self.home/'prefs'/'preferences.json'),
+                   FFMPEG=str(self.home/'no-ffmpeg'), FFPROBE=str(self.home/'no-ffprobe'))
+        def run(script, *args):
+            result = subprocess.run([sys.executable, '-B', '-S', str(scripts/script), *map(str, args)],
+                                    env=env, capture_output=True, text=True, check=True)
+            return json.loads(result.stdout)
+        start = run('select_source.py', 'start', '--chat')
+        place = next(p['path'] for p in start['locations'] if p['label'] == '下载')
+        found = run('select_source.py', 'find', place, '--name', '0451')
+        self.assertFalse(project.exists())
+        video = found['videos'][0]
+        selected = run('select_source.py', 'inspect', video['path'])
+        self.assertTrue(selected['files_selected'])
+        self.assertEqual(selected['next_step'], 'collect_editing_settings')
+        settings = run('session.py', 'inspect', project, '--intake-only', '--threshold', 8, '--jianying', 'no')
+        self.assertEqual(settings['questions'], [])
+        self.assertEqual(settings['dependency_check'], 'deferred')
+        run('session.py', 'configure', project, '--threshold', 8, '--jianying', 'no')
+        check = run('session.py', 'inspect', project, '--resume')
+        self.assertEqual(set(check['missing_dependencies']), {'ffmpeg','ffprobe','Pillow'})
+        self.assertFalse(check['installation_performed'])
+        self.assertEqual(check['questions'], [])
+        self.assertEqual(run('select_source.py', 'start', '--chat')['directory'], str(self.court))
+
+    def test_missing_or_unreadable_saved_folder_offers_locations(self):
+        source.remember_selection(source.inspect_selection([self.movie]))
+        with patch.object(source, 'inspect_selection', side_effect=PermissionError('access denied')):
+            self.assertEqual(source.start_source(chat_only=True)['next_step'], 'select_location')
+        self.movie.unlink()
+        self.court.rmdir()
+        self.assertIsNone(source.read_recent())
+        self.assertEqual(source.start_source(chat_only=True)['next_step'], 'select_location')
+
+    def test_empty_output_from_macos_is_a_failure(self):
+        reply = types.SimpleNamespace(returncode=0, stderr='', stdout='')
+        with patch.object(source, 'available_backends', return_value=['macos']), \
+             patch.object(source.subprocess, 'run', return_value=reply), \
+             patch.object(source.platform, 'system', return_value='Darwin'):
+            result = source.start_source()
+        self.assertEqual(result['next_step'], 'select_location')
+        self.assertIn('picker_error', result)
 
 if __name__=='__main__':unittest.main(verbosity=2)

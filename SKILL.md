@@ -1,6 +1,6 @@
 ---
 name: tenniscut
-description: Screen fixed-camera tennis footage for continuous rallies meeting a combined racket-contact threshold, retain reviewable per-contact evidence, and export or revise local FFmpeg highlights, with optional Jianying draft output. Use for long-rally tennis cuts and timestamp-based corrections; not a general video editor or an automatic ball tracker.
+description: 用户单独输入“剪网球”“网球剪辑”或“tenniscut”即启动选片。也适用于“帮我剪网球视频”“把昨天打球的视频里长回合留下”“来个网球集锦”、筛多拍对拉或按时间改剪；在网球剪辑对话中接续“开始吧”“第二个，留八拍”。TennisCut / teniscut. Edit fixed-camera tennis rally footage into local highlights by combined racket contacts, with optional Jianying draft.
 ---
 
 # tenniscut
@@ -11,17 +11,23 @@ Use the user's counting convention. Default: each actual racket contact by eithe
 
 ## Fast source intake — act before preparation
 
-A bare `tenniscut` starts source selection. Exact file paths, selected files and an explicit “all videos in this folder” already identify the footage. Use previous folders only as shortcuts. Resume an explicit continuation or correction directly.
+A standalone “剪网球”, “网球剪辑”, or “tenniscut” starts source selection immediately, including in a brand-new chat. No sentence or skill prefix is required. Also start when the user describes a tennis editing goal in ordinary language. The name, a directory, or an upload is optional. Treat “启动”“就这个”“长回合留下” as continuations when the conversation, attached tennis footage, or current TennisCut project/title establishes tennis editing. Treat minor spelling differences such as “Teniscut 项目” as the same skill in that context. For a generic video request without tennis context, clarify the sport only when needed. A product question or installation request alone does not start an edit.
 
-| Current input | Next action |
+For a first-time editor, keep the first exchange about their video. If a local file is already attached or selected, use it. If they opened a project specifically for the footage, list videos in that folder directly. Otherwise open the picker or offer simple choices in chat: “视频放在哪儿？可以说‘下载’、‘桌面’，也可以说‘帮我找找’。” Offer only places the host can access. Users can select a location by name, without knowing a path. If the helper can't even launch because Python is missing, use the host's available file chooser or file listing for this step; help set up the runtime after selection. If the host cannot access local files, offer its folder-access or attachment action in ordinary words.
+
+| What the user supplies | What the assistant does |
 | --- | --- |
-| No source on macOS | On a local interactive Mac, open the combined system panel immediately with `python3 scripts/select_source.py choose --kind source`. A known folder may be its starting location. Wait on the same invocation until selection or cancellation; a yielded process is still waiting. If a dialog is unavailable, leave the path and folder choices in an ordinary chat message. |
-| No source on other hosts | Offer **直接选视频** and **选择文件夹** together. Use a local host picker or the helper's `choose --kind files` / `--kind folder`. |
-| Exact file(s) picked or provided | Proceed straight to `session.py inspect PROJECT --intake-only` with current overrides and show unanswered editing settings together. For a file picker, consume its returned paths directly. |
-| Directory provided or picked | Use the picker’s returned list, or run `select_source.py inspect DIR` once. Present every candidate’s `choice_label` (filename, size, date added, duration). Leave the numbered list with all four fields in ordinary chat text as well, so a reply by number still works after a card closes. Skip repeat selection when files or scope were explicit. |
-| Settings confirmed | Save them, then check dependencies, initialize and analyze the selected sources. |
+| A fresh request without a source | Run `python3 scripts/select_source.py start` (use the installed script’s absolute path outside the skill directory). On an interactive Mac use the host’s supported GUI permission for this call. Wait on the same invocation. In a restricted/no-GUI environment, or if the host blocks the GUI command before it can return, use `start --chat` in the accessible filesystem. Do not try a second GUI toolkit after a native GUI failure. |
+| A familiar location, e.g. “下载”“桌面”“上次那个文件夹” | Resolve it from `browse`'s location menu or the current conversation and call `browse DIR` directly. Offer subfolders as well as videos. A folder shortcut lists candidates only. |
+| “帮我找找”“记不清在哪” or only part of a filename before any list | Search the user's named location, or the accessible Downloads, Desktop, Movies/Videos and actual footage workspace from the location menu, using `find DIR ... [--name FRAGMENT]`. Show candidates as possible videos, newest modified first. Show the containing folder name for duplicates. If none match, offer a named folder or the host's select-file action. Never infer tennis content or select a match from an open-ended search for the user. |
+| A recent-folder listing or a first-use menu | Immediately show numbered video choices with the four metadata fields, or plain location/folder names such as “下载”“桌面”. Use buttons when available and always leave the same choices in chat. A clear way to switch folders belongs next to the list. If the host exposes only a mounted workspace, use that workspace or its file attachment/permission action. |
+| A filename, short camera number or a reply such as “第二个，留八拍” | Resolve against the displayed list (or browse the named/last folder). Use a unique match, including punctuation/underscore variations. Ask about genuine duplicates. Use the order shown in chat; do not re-list and reinterpret a number. Preserve any options in the same utterance. |
+| Selected files, an exact file path, or “这个文件夹的全部视频” | Go directly to the unanswered settings with `session.py inspect PROJECT --intake-only`. “按推荐剪” accepts **8 combined contacts, MP4 only** if offered with those values (use explicit overrides); “照上次” explicitly accepts the displayed remembered settings. If both settings are supplied, proceed. |
+| Settings confirmed | Save choices, check dependencies, then initialize the selected files and edit. Explicit corrections resume the old project. |
 
-If the user asks to open a picker, open it directly. On cancellation stop intake. Tell the user briefly: “可以直接选本机视频或文件夹，也可以粘贴路径。原视频不用上传，分析用的截图可能由模型服务处理。”
+At the video list offer a one-reply example, e.g. “第二个，按推荐剪（至少 8 拍，仅视频）”. Carry the file and settings together. A user may also answer only with a file, then choose settings normally. Keep examples distinct from actual answers. A GUI failure continues to chat selection in the same turn; an explicit cancel ends selection. Tell users they can select local footage; originals need no upload, screenshots for review may be processed by the model service.
+
+Explain the first recommendation in everyday terms: “推荐保留两个人合起来至少打了 8 下的回合，给你一个能直接播放的视频。想自己接着改，也可以加一个剪映草稿。” Accept “就这样剪” after showing those choices. Handle any missing free editing tools for the user with the host's installation approval when needed. When the video is ready, give a clickable file and its plain location.
 
 Keep source selection within roughly a minute of assistant/host time when possible. Directory lookup has a short shared duration-probe budget and labels unknown metadata. Defer analysis, hashing and installation until settings are confirmed. Track picker, list and settings milestones when available without adding a turn. See [source selection](references/source-selection.md) for GUI fallbacks, timing and date semantics.
 

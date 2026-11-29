@@ -2,7 +2,7 @@
 
 ## Source selection precedes the two settings
 
-Start with the user's choice of local video file(s) or a folder. Exact files proceed directly to editing settings. For a folder, show the candidate names, sizes, dates added and durations unless the user already specified which files to use. Use the [source picker](source-selection.md) when needed. A previous folder is a shortcut; an explicit continuation reuses its project.
+Start with the user's choice of local video file(s) or a folder. Exact files proceed directly to editing settings. For a folder, show the candidate names, sizes, dates added and durations unless the user already specified which files to use. Use the [source picker](source-selection.md) when needed. A previous folder may supply candidates for a numbered chat list; an explicit continuation reuses its project.
 
 At first source intake, explicitly remind the user that a local file/directory path is enough in a local-file-capable host; uploading the original video as a chat attachment is optional. Use the short Chinese reminder in `SKILL.md`. If a readable path is already supplied, continue without asking for upload or redundant path confirmation. Enumerate directory inputs into the exact selected source files before invoking `init`; respect filename restrictions and avoid known generated outputs.
 
@@ -43,6 +43,8 @@ Set `TENNISCUT_PREFERENCES` to an explicit writable file path where a sandbox ca
 The Jianying choice is an additional editable draft alongside the MP4 and records. No CapCut output choice is offered. Default counting is inclusive (`>= N`) across both players. An explicit “超过10次” means a minimum of 11.
 
 ## Check and help install tools
+
+On a fresh machine the user should be able to pick a video and say “按推荐剪” before learning about software. If a compatible Python is unavailable, use host file tools for selection and remember both answers in chat during setup. After selection, give a single plain-language explanation for genuinely needed setup, e.g. “这台电脑还缺导出视频用的免费工具。允许后我来安装，然后继续剪刚选的这段。” Use the host's actual approval when needed. After installation, resume the same file and settings. Offer command-line instructions only if the user asks or the host cannot complete the installation.
 
 `session.py inspect --intake-only` reads settings/questions only. Use it before displaying the settings card. After the answers, run `session.py inspect PROJECT --resume` without this flag for preparation. Deferred dependency checks do not mean tools are ready.
 
