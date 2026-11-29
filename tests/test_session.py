@@ -189,6 +189,27 @@ function run(argv) {
             self.configure(Path(td)/'project',threshold=None,draft=None,asking=None,use_defaults=True)
             self.assertTrue((Path(td)/'tenniscut/preferences.json').exists())
             self.assertEqual(legacy.read_bytes(),before)
+    def test_requested_draft_checks_access_before_source_work_and_retries(self):
+        import jianying_paths
+        with tempfile.TemporaryDirectory() as td:
+            self.configure(td, draft='yes')
+            denied = {'selected_root': None, 'status': 'permission_denied',
+                      'next_action': 'request_directory_write_access', 'permission_path': 'app-drafts'}
+            with patch.object(jianying_paths, 'discover', return_value=denied) as probe:
+                self.inspect(td, resume=True, intake_only=True)
+                probe.assert_not_called()
+                self.assertEqual(self.inspect(td, resume=True)['next_step'], denied['next_action'])
+                args = argparse.Namespace(project=td, videos=['synthetic'])
+                with patch.object(core, 'source_info') as source:
+                    with self.assertRaisesRegex(core.CutError, 'app-drafts'):
+                        core.init_project(args)
+                    source.assert_not_called()
+                self.assertFalse((Path(td) / 'project.json').exists())
+                probe.return_value = {'selected_root': 'app-drafts'}
+                with patch.object(core, 'source_info', return_value={'id':'v1','path':'synthetic','duration':5}):
+                    core.init_project(args)
+                self.assertTrue((Path(td) / 'project.json').exists())
+
     def test_configuration_survives_source_initialization(self):
         with tempfile.TemporaryDirectory() as td:
             self.configure(td)

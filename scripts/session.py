@@ -192,6 +192,10 @@ def inspect(root, resume=False, overrides=None, intake_only=False):
                     'app_compatibility': 'Must verify on the user target Jianying version; file generation is not app acceptance.'}
         if not optional['installed']:
             missing.append('pyJianYingDraft (only for requested Jianying draft)')
+    destination = None
+    if resume and not questions and settings['generate_jianying_draft']:
+        import jianying_paths
+        destination = jianying_paths.discover(check_write=True)
     system = platform.system()
     manager = next((x for x in (['brew'] if system == 'Darwin' else
                    ['winget', 'choco'] if system == 'Windows' else ['apt-get', 'dnf', 'pacman']) if shutil.which(x)), None)
@@ -204,11 +208,13 @@ def inspect(root, resume=False, overrides=None, intake_only=False):
     return {'settings': settings, 'questions': questions, 'preferences_path': str(preferences_path()),
             'context': 'resume' if resume else 'new_task', 'explicit_overrides': explicit,
             'project_snapshot_required': snapshot_required, 'tools': tools,
-            'missing_dependencies': missing, 'jianying': optional,
+            'missing_dependencies': missing, 'jianying': optional, 'draft_destination': destination,
             'platform': system, 'existing_package_manager': manager,
             'ffmpeg_install_command_candidate': commands.get(manager),
             'installation_performed': False,
-            'next_step': 'collect_missing_choices' if questions else 'snapshot_saved_choices' if snapshot_required else 'prepare_dependencies' if missing else 'verify_tools'}
+            'next_step': 'collect_missing_choices' if questions else 'snapshot_saved_choices' if snapshot_required else
+                         destination['next_action'] if destination and not destination['selected_root'] else
+                         'prepare_dependencies' if missing else 'verify_tools'}
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)

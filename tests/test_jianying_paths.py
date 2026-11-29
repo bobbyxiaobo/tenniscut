@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))
+import jianying
 import jianying_paths as paths
 import tenniscut as core
 
@@ -66,6 +67,42 @@ class DiscoveryTests(unittest.TestCase):
             r = paths.discover(explicit=root, check_write=True)
         self.assertIsNone(r['selected_root'])
         self.assertEqual(r['status'], 'permission_denied')
+
+    def test_discovered_folder_without_create_access_identifies_exact_permission(self):
+        root = self.draft_root()
+        with patch.object(paths.tempfile, 'TemporaryDirectory', side_effect=PermissionError('cannot create folder')):
+            r = paths.discover(check_write=True, candidates=[root])
+        self.assertEqual(r['next_action'], 'request_directory_write_access')
+        self.assertEqual(r['permission_path'], str(root))
+        self.assertIsNone(r['selected_root'])
+
+    def test_install_preserves_original_timeline_and_retries_without_overwrite(self):
+        root = self.draft_root()
+        folder = self.root / 'generated' / 'rally'
+        original = self.root / 'match.mp4'
+        original.write_bytes(b'local media')
+        clip = {'material_id': 'v1', 'source_timerange': {'start': 2000000, 'duration': 1000000},
+                'target_timerange': {'start': 0, 'duration': 1000000}}
+        content = {'materials': {'videos': [{'id': 'v1', 'path': str(original)}]},
+                   'tracks': [{'type': 'video', 'segments': [clip]}], 'duration': 1000000}
+        manifest = {'draft_name': 'rally', 'output_kind': 'jianying_draft', 'duration': 1,
+                    'rallies': [{'output_start': 0, 'output_end': 1, 'source_start': 2}]}
+        core.save(folder / 'draft_content.json', content)
+        core.save(folder / 'tenniscut-manifest.json', manifest)
+        core.save(folder / 'draft_meta_info.json', {'draft_name': 'rally', 'draft_id': 'project-id'})
+        result = jianying.install_existing(folder, root)
+        placed = Path(result['draft_folder'])
+        self.assertFalse(result['app_open_verified'])
+        self.assertTrue(jianying.install_existing(folder, root)['already_installed'])
+        self.assertEqual(core.load(placed / 'draft_meta_info.json')['draft_fold_path'], str(placed))
+        self.assertEqual(core.load(folder / 'tenniscut-manifest.json'), manifest)
+        core.save(placed / 'draft_content.json', {'user_edit': True})
+        with self.assertRaisesRegex(core.CutError, 'existing edits preserved'):
+            jianying.install_existing(folder, root)
+        self.assertEqual(core.load(placed / 'draft_content.json'), {'user_edit': True})
+        original.unlink()
+        with self.assertRaisesRegex(core.CutError, 'Original video missing'):
+            jianying.install_existing(folder, root)
 
     def test_ambiguous_candidates_require_selection(self):
         r = paths.discover(candidates=[self.draft_root('one'), self.draft_root('two')])

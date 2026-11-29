@@ -18,7 +18,7 @@ import tempfile
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-VERSION = '0.7.8-beta.1'
+VERSION = '0.7.9-beta.1'
 PIPELINE_VERSION = 1
 
 class CutError(Exception):
@@ -152,6 +152,10 @@ def doctor():
 def init_project(args):
     root = Path(args.project).expanduser().resolve()
     require(not any((root / name).exists() for name in ('project.json', 'rallies.json')), 'Project or ledger already exists; refusing to replace it')
+    from session import project_choices
+    if project_choices(root).get('generate_jianying_draft') and not getattr(args, 'draft_files_only', False):
+        import jianying_paths
+        jianying_paths.require_destination(jianying_paths.discover(check_write=True))
     paths = [str(Path(p).expanduser().resolve()) for p in args.videos]
     require(len(paths) == len(set(paths)), 'Duplicate source paths')
     sources = [source_info(path, i + 1) for i, path in enumerate(paths)]
@@ -766,6 +770,7 @@ def cli():
     commands = parser.add_subparsers(dest='command', required=True)
     commands.add_parser('doctor')
     q = commands.add_parser('init');q.add_argument('project');q.add_argument('videos', nargs='+')
+    q.add_argument('--draft-files-only', action='store_true', help='Proceed without app placement when the user explicitly accepted a standalone draft folder')
     q = commands.add_parser('extract');q.add_argument('project');q.add_argument('--source', required=True)
     q.add_argument('--start', required=True);q.add_argument('--end', required=True)
     q.add_argument('--fps', type=float, default=2);q.add_argument('--width', type=int, default=1280)

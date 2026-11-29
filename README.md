@@ -4,7 +4,7 @@
 
 > 帮我安装 https://github.com/bobbyxiaobo/tenniscut ，然后帮我剪网球视频，留下打得久的回合。
 
-已经安装过？新开聊天，只发 **「剪网球」**、**「网球剪辑」** 或 **「tenniscut」** 中任意一个，就可以开始选片。使用 WorkBuddy 时，如果需要手动导入，下载[核心技能包](https://github.com/bobbyxiaobo/tenniscut/releases/download/v0.7.8-beta.1/tenniscut-0.7.8-beta.1-core.zip)，在技能页导入后也可以这样说。当前版本为 **0.7.8-beta.1**。
+已经安装过？新开聊天，只发 **「剪网球」**、**「网球剪辑」** 或 **「tenniscut」** 中任意一个，就可以开始选片。使用 WorkBuddy 时，如果需要手动导入，下载[核心技能包](https://github.com/bobbyxiaobo/tenniscut/releases/download/v0.7.9-beta.1/tenniscut-0.7.9-beta.1-core.zip)，在技能页导入后也可以这样说。当前版本为 **0.7.9-beta.1**。
 
 - **选文件夹**　说「剪网球」，在弹出的窗口里点选素材文件夹。窗口不可用时，支持选择卡的助手会显示可点的素材文件夹，例如「周末网球」；「其他位置」可以继续浏览。仅支持文字的客户端可以回复编号。
 - **选视频**　助手列出所选文件夹里的视频和时长。点击视频、回复编号，或一次选多段。

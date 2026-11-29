@@ -15,6 +15,59 @@ import tenniscut as core
 from session import resolve_threshold
 import jianying_paths
 
+def check_timeline(content, plan):
+    video_tracks = [t for t in content['tracks'] if t['type'] == 'video']
+    core.require(len(video_tracks) == 1, 'Unexpected draft video track count')
+    segments = video_tracks[0]['segments']
+    core.require(len(segments) == len(plan['rallies']), 'Draft rally count mismatch')
+    for segment, entry in zip(segments, plan['rallies']):
+        target, source = segment['target_timerange'], segment['source_timerange']
+        a, b = round(entry['output_start'] * 1e6), round(entry['output_end'] * 1e6)
+        core.require(target == {'start': a, 'duration': b - a}, 'Draft placement mismatch')
+        core.require(source == {'start': round(entry['source_start'] * 1e6), 'duration': b - a}, 'Draft source trim mismatch')
+    core.require(content['duration'] == round(plan['duration'] * 1e6), 'Draft duration mismatch')
+
+def install_existing(folder, draft_root=None):
+    folder = Path(folder).expanduser().resolve()
+    files = ('draft_content.json', 'draft_meta_info.json', 'tenniscut-manifest.json')
+    for filename in files:
+        path = folder / filename
+        core.require(path.is_file() and not path.is_symlink(), 'Missing original TennisCut draft file: ' + filename)
+    content, meta, plan = (core.load(folder / filename) for filename in files)
+    name = plan['draft_name']
+    core.require(plan['output_kind'] == 'jianying_draft' and name == meta['draft_name']
+                 and name == folder.name and meta.get('draft_id') and plan['rallies'],
+                 'Expected a named TennisCut draft and its original manifest')
+    check_timeline(content, plan)
+    materials = {v['id']: Path(v['path']) for v in content['materials']['videos']}
+    for track in content['tracks']:
+        if track['type'] == 'video':
+            for segment in track['segments']:
+                path = materials[segment['material_id']]
+                core.require(path.is_absolute() and path.is_file(), 'Original video missing: ' + str(path))
+    discovery = jianying_paths.discover(draft_root, check_write=True)
+    destination = jianying_paths.require_destination(discovery)
+    final = destination / name
+    result = {'draft_folder': str(final), 'rallies': len(plan['rallies']), 'duration': plan['duration'],
+              'draft_root_verified': True, 'delivery_status': 'placed_in_verified_root', 'app_open_verified': False}
+    if os.path.lexists(final):
+        core.require(not final.is_symlink() and final.is_dir() and all((final / f).is_file() for f in files),
+                     'Draft name already in use; existing files preserved')
+        placed = core.load(final / files[1])
+        core.require(placed.get('draft_id') == meta['draft_id'] and placed.get('draft_fold_path') == str(final)
+                     and core.load(final / files[0]) == content and core.load(final / files[2])['rallies'] == plan['rallies'],
+                     'Draft already exists with different content; existing edits preserved')
+        return dict(result, already_installed=True)
+    meta.update(draft_fold_path=str(final), draft_root_path=str(destination))
+    plan.update(draft_root_verified=True, delivery_status='placed_in_verified_root', app_open_verified=False)
+    with tempfile.TemporaryDirectory(prefix='.tenniscut-install-', dir=destination) as tmp:
+        stage = Path(tmp) / name
+        for filename, obj in zip(files, (content, meta, plan)):
+            core.save(stage / filename, obj)
+        core.require(not os.path.lexists(final), 'Draft name already in use')
+        os.rename(stage, final)
+    return dict(result, already_installed=False)
+
 def generate(args):
     root, project, rallies = core.project(args.project)
     threshold = resolve_threshold(root, args.threshold)
@@ -28,9 +81,7 @@ def generate(args):
         directory_check = jianying_paths.inspect_root(destination)
     else:
         discovery = jianying_paths.discover(check_write=True)
-        core.require(discovery['selected_root'],
-                     'Jianying draft root unresolved (' + discovery['status'] + '). Run --discover --check-write for attempted paths and errors; inspect app settings or ask for its configured draft location before explicitly choosing an export-only folder.')
-        destination = Path(discovery['selected_root'])
+        destination = jianying_paths.require_destination(discovery)
         directory_check = next(r for r in discovery['attempts'] if r['path'] == str(destination))
     final = destination / args.name
     core.require(not final.exists(), 'Draft already exists; choose a new name')
@@ -60,16 +111,7 @@ def generate(args):
         script.save()
         stage = Path(td) / args.name
         content = core.load(stage / 'draft_content.json')
-        video_tracks = [t for t in content['tracks'] if t['type'] == 'video']
-        core.require(len(video_tracks) == 1, 'Unexpected draft video track count')
-        segments = video_tracks[0]['segments']
-        core.require(len(segments) == len(plan['rallies']), 'Draft rally count mismatch')
-        for segment, entry in zip(segments, plan['rallies']):
-            target, source = segment['target_timerange'], segment['source_timerange']
-            a, b = round(entry['output_start'] * 1e6), round(entry['output_end'] * 1e6)
-            core.require(target == {'start': a, 'duration': b - a}, 'Draft placement mismatch')
-            core.require(source == {'start': round(entry['source_start'] * 1e6), 'duration': b - a}, 'Draft source trim mismatch')
-        core.require(content['duration'] == round(plan['duration'] * 1e6), 'Draft duration mismatch')
+        check_timeline(content, plan)
         meta_path = stage / 'draft_meta_info.json'
         meta = core.load(meta_path)
         stamp = round(time.time() * 1e6)
@@ -99,12 +141,15 @@ def main():
     parser.add_argument('--fps', type=int, default=30);parser.add_argument('--resolution', default='source', help='source (default) or an explicit WIDTHxHEIGHT')
     parser.add_argument('--draft-root');parser.add_argument('--name')
     parser.add_argument('--discover', action='store_true', help='Inspect saved/standard roots without generating a draft')
-    parser.add_argument('--check-write', action='store_true', help='Test a new temporary file in inspected roots')
+    parser.add_argument('--install-existing', metavar='FOLDER', help='Install an unpacked original TennisCut draft without repeating analysis')
+    parser.add_argument('--check-write', action='store_true', help='Test creation of a draft folder and a file inside it')
     parser.add_argument('--remember-root', action='store_true', help='Validate and save the explicit --draft-root for later tasks')
     parser.add_argument('--allow-pending', action='store_true')
     args = parser.parse_args()
     try:
-        if args.remember_root:
+        if args.install_existing:
+            result = install_existing(args.install_existing, args.draft_root)
+        elif args.remember_root:
             core.require(bool(args.draft_root), '--remember-root requires --draft-root')
             result = jianying_paths.remember(args.draft_root)
         elif args.discover:

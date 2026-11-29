@@ -47,9 +47,11 @@ def inspect_root(path, check_write=False):
         result['status'] = 'verified' if result['directory_verified'] else 'unverified_structure'
         if check_write:
             result['write_checked'] = True
-            # A fresh probe only; no existing draft or index is written.
-            with tempfile.TemporaryFile(prefix='.tenniscut-write-check-', dir=path):
-                pass
+            # Match generation: create a new project folder and write a file inside it.
+            with tempfile.TemporaryDirectory(prefix='.tenniscut-write-check-', dir=path) as probe:
+                with tempfile.TemporaryFile(dir=probe) as sample:
+                    sample.write(b'tenniscut')
+                    sample.flush()
             result['writable'] = True
     except FileNotFoundError:
         result['status'] = 'not_found'
@@ -64,7 +66,7 @@ def inspect_root(path, check_write=False):
     return result
 
 
-def discover(explicit=None, check_write=False, candidates=None):
+def _discover(explicit=None, check_write=False, candidates=None):
     attempts, warnings = [], []
     def inspect(path, origin):
         r = inspect_root(path, check_write)
@@ -98,6 +100,30 @@ def discover(explicit=None, check_write=False, candidates=None):
     selected = matches[0]['path'] if len(matches) == 1 else None
     status = 'selected' if selected else ('ambiguous' if len(matches) > 1 else 'unresolved')
     return {'status': status, 'selected_root': selected, 'attempts': attempts, 'warnings': warnings}
+
+
+def discover(explicit=None, check_write=False, candidates=None):
+    result = _discover(explicit, check_write, candidates)
+    denied = [r for r in result['attempts'] if r['status'] == 'permission_denied'
+              and r['directory_verified'] and r['write_checked']]
+    if result['selected_root']:
+        result['next_action'] = 'none'
+    elif len(denied) == 1 and result['status'] != 'ambiguous':
+        result.update(status='permission_denied', next_action='request_directory_write_access',
+                      permission_path=denied[0]['path'])
+    else:
+        result['next_action'] = 'resolve_draft_location'
+    return result
+
+
+def require_destination(result):
+    if result['selected_root']:
+        return Path(result['selected_root'])
+    if result.get('next_action') == 'request_directory_write_access':
+        raise core.CutError('Request write access only to ' + result['permission_path'] +
+                            ' and retry this step. The Jianying draft is still pending.')
+    raise core.CutError('Jianying draft location needs attention (' + result['status'] +
+                        '); run jianying.py --discover --check-write and resolve the reported location.')
 
 
 def remember(path):

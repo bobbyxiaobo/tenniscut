@@ -12,9 +12,19 @@ Only after the user has answered intake and requested a draft, prepare optional 
 python3 scripts/jianying.py --discover --check-write
 ```
 
-Discovery first revalidates the saved root, then inspects the current OS's standard Jianying location. macOS includes `~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft`; Windows uses `%LOCALAPPDATA%/JianyingPro/User Data/Projects/com.lveditor.draft`. These are candidates, not universally correct paths. Search is bounded to 128 immediate entries per root and does not scan the whole home. It checks the root index or existing draft-file pairs; it never modifies those files. `--check-write` creates and removes only a fresh temporary probe. Without it, discovery is read-only and reports writability as unknown.
+Discovery first revalidates the saved root, then inspects the current OS's standard Jianying location. macOS includes `~/Movies/JianyingPro/User Data/Projects/com.lveditor.draft`; Windows uses `%LOCALAPPDATA%/JianyingPro/User Data/Projects/com.lveditor.draft`. These are candidates, not universally correct paths. Search is bounded to 128 immediate entries per root and does not scan the whole home. It checks the root index or existing draft-file pairs; it never modifies those files. `--check-write` creates and removes only a temporary folder with a small file inside. Without it, discovery is read-only and reports writability as unknown.
 
 Inspect `attempts`, `status` and `warnings`. Permission denied, missing, unverified structure and multiple matches are different outcomes. A scan limit or corrupt index is not evidence that a new app version hides its drafts. Do not silently switch away from a failing explicit user root. If no root is selected, inspect Jianying's draft-storage setting through available app UI, or a known app configuration file, within actual host access; then inspect the returned directory. Avoid broad configuration/drive searches, CapCut paths and changing app storage settings. If UI/paths are inaccessible, report that exact limitation and ask for the configured location. Multiple verified roots need a user selection. This preparation follows the two-question intake and does not delay video selection.
+
+On `next_action=request_directory_write_access`, use the host permission tool to request write access to the one returned `permission_path`. Retry the same probe after permission is granted. A fresh chat may have a different grant. Report the actual denied operation if this still fails. When the host cannot reach the app, ask before changing delivery to a standalone draft folder. Use `init --draft-files-only` only for that agreed fallback. Preserve the existing project when handling a retry.
+
+For a previously generated TennisCut draft, use its unpacked folder from the earlier output (or unpack the original TennisCut ZIP into a private workspace first):
+
+```bash
+python3 scripts/jianying.py --install-existing "/path/to/original-draft-folder"
+```
+
+The recovery command checks source media, cuts, and duration, updates the copied project's destination paths and preserves existing edits. Once placed, check the actual draft in Jianying. This step can run without FFmpeg, the optional draft library, or another video analysis.
 
 For a configured custom root:
 
@@ -33,7 +43,7 @@ After plan validation, omit `--draft-root` to use the selected verified root:
 python3 scripts/jianying.py /path/to/private-project --name tennis-8plus-unique
 ```
 
-Or pass the verified custom root explicitly. Automatic selection fails clearly rather than choosing an export directory itself. Only after discovery/configuration checks actually fail, an explicitly explained export-only fallback can use `--draft-root /path/to/draft-output`. That produces files but does not establish that the application registered or accepts them. An empty root is not automatically remembered as verified.
+Or pass the verified custom root explicitly. Automatic selection fails clearly rather than choosing an export directory itself. Only after discovery/configuration checks actually fail, a user-approved export-only fallback can use `--draft-root /path/to/draft-output`. That produces files but does not establish that the application registered or accepts them. An empty root is not automatically remembered as verified.
 
 The saved project threshold is used unless explicitly overridden. The canvas defaults to the selected source’s displayed resolution, matching the default MP4 export. Use `--resolution source` or omit it; pass `--resolution 2560x1440` only for an explicit 2K request. Mixed source dimensions need separate exports or a user-chosen combined canvas, using the same choice for the MP4 and draft. For each selected rally, the draft references the original video and writes independent source/target time ranges on one video track. Embedded audio uses normal volume and speed. Original sources must stay available at their recorded paths.
 
