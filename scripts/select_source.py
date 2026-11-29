@@ -349,6 +349,52 @@ def generated_name(name):
     return any(word in name.casefold() for word in ('export', 'highlight', '成片', '导出', '精华', '精華'))
 
 
+def likely_folders(locations):
+    """Read directory names in Downloads or the mounted project; never enumerate their videos here."""
+    deadline = time.monotonic() + 0.20
+    results = []
+    for location in locations:
+        if location['label'] not in ('下载', '当前项目'):
+            continue
+        try:
+            with os.scandir(location['path']) as children:
+                for index, child in enumerate(children):
+                    if index >= 1500 or time.monotonic() >= deadline:
+                        break
+                    if (child.name.startswith('.') or not tennis_name(child.name) or generated_name(child.name)
+                            or child.is_symlink() or not child.is_dir(follow_symlinks=False)):
+                        continue
+                    results.append((child.stat(follow_symlinks=False).st_mtime, child.name, child.path))
+        except OSError:
+            continue
+    return [{'label': name, 'path': path} for _, name, path in sorted(results, reverse=True)[:4]]
+
+
+def attach_folder_question(result, suggest=False):
+    step = result.get('next_step')
+    if step not in ('select_location', 'select_subfolder', 'choose_another_folder'):
+        return
+    places = result.get('locations', [])
+    choices = result.get('folders') or places
+    if suggest and places:
+        recent = [p for p in places if p['label'].startswith('上次的文件夹')]
+        candidates = recent + likely_folders(places)
+        if candidates:
+            choices = candidates
+    unique = {}
+    for item in choices:
+        if item['path'] not in unique:
+            unique[item['path']] = item
+    visible = list(unique.values())[:5]
+    if not visible:
+        return
+    labels = [item['label'] for item in visible]
+    if len(unique) > len(visible) or any(p['path'] not in unique for p in places):
+        labels.append('其他位置')
+    result['folder_choices'] = visible
+    result['folder_question'] = {'title': '请选择网球素材所在的文件夹', 'options': labels}
+
+
 def find_videos(roots, query='', exclude=(), tennis_only=False):
     """Search one level down. On automatic discovery, limit matches to tennis-named items."""
     started = time.monotonic()
@@ -425,6 +471,10 @@ def pick_or_suggest(backend, initial, kind):
 def chat_prompt(result):
     if result.get('files_selected') or result['status'] == 'cancelled':
         return None
+    question = result.get('folder_question')
+    if question:
+        items = [f"{i}. {label}" for i, label in enumerate(question['options'], 1)]
+        return '\n'.join([question['title'], *items, '回复编号即可。'])
     videos = result.get('videos', [])
     folders = result.get('folders', [])
     if videos:
@@ -501,6 +551,7 @@ def main():
         else:
             result = pick_or_suggest(args.backend, args.initial_dir, args.kind)
         if args.command in (None, 'start', 'choose', 'browse', 'find'):
+            attach_folder_question(result, suggest=args.command in (None, 'start', 'choose'))
             result['chat_prompt'] = chat_prompt(result)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0

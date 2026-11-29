@@ -266,9 +266,31 @@ class ChatIntakeTests(unittest.TestCase):
             self.assertEqual(source.main(), 0)
         result = json.loads(printed.call_args.args[0])
         self.assertEqual(result['next_step'], 'select_location')
-        self.assertIn('下载', result['chat_prompt'])
+        self.assertIn('周末网球', result['folder_question']['options'])
+        self.assertIn('其他位置', result['folder_question']['options'])
+        picked = next(item for item in result['folder_choices'] if item['label'] == '周末网球')
+        self.assertEqual(picked['path'], str(self.court))
+        self.assertNotIn('videos', result)
         self.assertNotIn('Connection invalid', result['chat_prompt'])
         self.assertIn('picker_error', result)
+
+    def test_first_folder_card_ignores_exports_and_symlinks_and_never_probes_video(self):
+        (self.downloads/'tenniscut-exports').mkdir()
+        (self.downloads/'网球链接').symlink_to(self.court, target_is_directory=True)
+        with patch.object(source, 'inspect_selection', side_effect=AssertionError('no enumeration')), \
+             patch.object(source, 'read_duration', side_effect=AssertionError('no video reads')):
+            result = source.start_source(chat_only=True)
+            source.attach_folder_question(result, suggest=True)
+        self.assertEqual(result['folder_question']['options'], ['周末网球', '其他位置'])
+        self.assertFalse(self.profile.exists())
+
+    def test_folder_card_scans_only_the_mounted_project(self):
+        project = self.home/'project'
+        (project/'tennis practice').mkdir(parents=True)
+        result = source.start_source(workspace=project)
+        source.attach_folder_question(result, suggest=True)
+        self.assertEqual(result['folder_question']['options'], ['tennis practice', '其他位置'])
+        self.assertEqual(result['folder_choices'][0]['path'], str(project/'tennis practice'))
 
     def test_scoped_workspace_does_not_offer_home_or_remembered_files(self):
         source.remember_selection(source.inspect_selection([self.movie]))
