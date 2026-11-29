@@ -18,7 +18,7 @@ import tempfile
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-VERSION = '0.7.7-beta.1'
+VERSION = '0.7.8-beta.1'
 PIPELINE_VERSION = 1
 
 class CutError(Exception):

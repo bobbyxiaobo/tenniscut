@@ -5,6 +5,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 import tempfile
 import types
@@ -41,6 +42,76 @@ class SessionTests(unittest.TestCase):
             self.assertFalse(result['installation_performed'])
             self.assertFalse(self.preference.exists())
             self.assertFalse((Path(td)/'settings.json').exists())
+
+    def test_selecting_a_video_leaves_both_settings_clickable(self):
+        with tempfile.TemporaryDirectory() as td:
+            result = self.inspect(td, intake_only=True)
+            fields = result['settings_form']['questions']
+            self.assertEqual(fields[0]['options'], ['8 拍', '6 拍', '10 拍'])
+            self.assertEqual(fields[1]['options'], ['否，只导出视频', '是，同时生成剪映草稿'])
+            self.assertTrue(all(set(f) == {'title', 'options'} for f in fields))
+            self.assertFalse(self.preference.exists())
+
+    def test_settings_form_asks_only_unanswered_fields_and_keeps_custom_suggestion(self):
+        with tempfile.TemporaryDirectory() as td:
+            self.configure(Path(td)/'previous', threshold=13, draft='yes')
+            new = Path(td)/'new'
+            def form(**overrides):
+                return self.inspect(new, intake_only=True, overrides=overrides)['settings_form']
+            self.assertEqual(form(generate_jianying_draft=False)['questions'][0]['options'][0], '13 拍')
+            self.assertEqual(len(form(minimum_contacts=8)['questions']), 1)
+            self.assertEqual(form(minimum_contacts=8)['questions'][0]['options'][0], '是，同时生成剪映草稿')
+            self.assertIsNone(form(minimum_contacts=8, generate_jianying_draft=False))
+            self.configure(new, threshold=8, draft=None)
+            pending = self.inspect(new, resume=True, intake_only=True)
+            self.assertEqual([q['key'] for q in pending['questions']], ['generate_jianying_draft'])
+            self.assertNotIn('intake_confirmed_at', session.project_choices(new))
+
+    def test_native_picker_handles_submit_cancel_and_connection_failure_without_saving(self):
+        questions = session.startup_questions(session.DEFAULTS)
+        with patch.object(session.platform, 'system', return_value='Darwin'), \
+             patch.object(session.shutil, 'which', return_value='/usr/bin/osascript'):
+            for output, stderr, status in [
+                ('{"minimum_contacts":"13","generate_jianying_draft":true}', '', 'submitted'),
+                ('null', '', 'cancelled'), ('null', 'Connection invalid', 'unavailable'),
+                ('{"minimum_contacts":"13"}', '', 'unavailable'),
+                ('{"minimum_contacts":"0","generate_jianying_draft":false}', '', 'unavailable')]:
+                with self.subTest(output=output, stderr=stderr), patch.object(session.subprocess, 'run',
+                        return_value=types.SimpleNamespace(stdout=output, stderr=stderr)):
+                    result = session.pick_settings(questions)
+                    self.assertEqual(result['status'], status)
+                    if status == 'submitted':
+                        self.assertEqual(result['answers'], {'minimum_contacts':13,'generate_jianying_draft':True})
+            with patch.object(session.subprocess, 'run', side_effect=AssertionError('no questions')):
+                self.assertEqual(session.pick_settings([])['status'], 'not_needed')
+        self.assertFalse(self.preference.exists())
+
+    @unittest.skipUnless(sys.platform == 'darwin' and os.environ.get('TENNISCUT_TEST_MAC_UI') == '1',
+                         'opt-in macOS native controls test')
+    def test_real_mac_controls_read_custom_count_and_checkbox(self):
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td)/'controls.js'
+            production = (SCRIPTS/'settings_macos.js').read_text()
+            script.write_text(production.replace('function run(argv)', 'function productionDialog(argv)') + """
+function run(argv) {
+    const app = $.NSApplication.sharedApplication;
+    app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
+    const form = settingsForm(JSON.parse(argv[0]));
+    const controls = form.alert.accessoryView.subviews;
+    const results = [form.answers()];
+    controls.objectAtIndex(1).stringValue = '0';
+    results.push(form.answers());
+    controls.objectAtIndex(1).stringValue = '13';
+    controls.objectAtIndex(2).state = 1;
+    results.push(form.answers());
+    return JSON.stringify(results);
+}
+""")
+            args = json.dumps(session.startup_questions(session.DEFAULTS))
+            output = subprocess.check_output(['osascript','-l','JavaScript',str(script),args], text=True, timeout=8)
+            self.assertEqual(json.loads(output), [
+                {'minimum_contacts':'8','generate_jianying_draft':False}, None,
+                {'minimum_contacts':'13','generate_jianying_draft':True}])
     def test_asking_yes_reopens_two_questions_on_next_invocation(self):
         with tempfile.TemporaryDirectory() as td:
             self.configure(td,threshold=10)

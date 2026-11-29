@@ -17,7 +17,9 @@ After source selection, run `python3 scripts/session.py inspect PROJECT --intake
 
 There is no asking-frequency question. Old profiles with `ask_every_time: false` still ask both unanswered settings on new tasks. The legacy field is normalized to true; old CLI flags remain accepted for compatibility and cannot disable this fixed policy. Last saved threshold/draft values are suggestions, not permission to skip the questions.
 
-Use the host's available native question tool, respecting option limits and its built-in custom field; use concise text if unavailable. If the host preselects the first option, put the effective default first. Preselection and silence are not answers. Wait for actual submission; prepare dependencies only after the card is displayed, and complete setup before analysis.
+The intake-only result includes `settings_form`, a complete host question-tool input (or null if all fields are answered). In Codex send it directly to `functions.request_user_input_async`; use the equivalent form if available on another host. Options put the effective suggestion first. The free-text field accepts a custom positive integer. Selecting a source by its number is not an answer to either settings question.
+
+If no chat form can be rendered on a local Mac, run `python3 -B scripts/session.py inspect PROJECT --pick-settings` with normal desktop UI permission and the same explicit overrides/resume flag. This opens one window with only unanswered fields and saves nothing. On `submitted`, combine its answers with any explicit overrides and pass them to `configure`. On `cancelled`, stop. On `unavailable`, use the remaining displayed questions in a numbered text prompt. Explicit acceptance of already displayed settings requires no second confirmation.
 
 Current natural-language values already answer their fields. For “保留9拍以上，不生成草稿”:
 

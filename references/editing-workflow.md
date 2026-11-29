@@ -6,7 +6,7 @@ Use the user's counting convention. Default: each actual racket contact by eithe
 
 ## Editing settings and natural language
 
-Default choices: minimum combined contacts **8** (6 / 8 / 10 / custom positive integer), also generate Jianying draft **no**. Every new task asks these two settings; no asking-frequency question is shown. Present unanswered settings together. Use a native card when available and leave the same choices in an ordinary chat message, with a short reply example such as “10 拍，仅视频”. Respect the tool's option limits and built-in custom answer. A preselected value or silence is not an answer. No CapCut setting is offered.
+Default choices: minimum combined contacts **8** (6 / 8 / 10 / custom positive integer), also generate Jianying draft **no**. Every new task asks these two settings; no asking-frequency question is shown. Present unanswered settings together. Render the returned settings_form with the host question tool, or use the native Mac settings window as described in [startup options](setup-and-options.md). Respect the tool's option limits and built-in custom answer. A preselected value or silence is not an answer. No CapCut setting is offered.
 
 Current explicit instructions override confirmed project choices, remembered preferences, then defaults. “8拍以上” means >=8; “超过8拍” means >=9. Preserve custom counts, resolution, draft requests and corrections stated in natural language; do not ask users to repeat them with a button. Pass startup overrides to `inspect --intake-only --threshold N --jianying yes/no`. Clarify genuinely ambiguous counting conventions, such as counting only one player's hits.
 
